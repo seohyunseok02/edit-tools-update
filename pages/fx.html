@@ -151,6 +151,15 @@ details summary{cursor:pointer;color:var(--mute);font-size:13px}
     <input type="file" id="fileT" accept=".prproj" hidden><input type="file" id="fileL" accept=".prproj" multiple hidden>
     <div class="kv" id="clientInfo" hidden></div>
     <div class="note" id="learnNote" hidden></div>
+    <details class="card fold" id="missFold"><summary>놓친 작업 배우기 <small class="note">— 다른 폴더에 옮겨서 고친 작업이 학습 현황에 안 보일 때</small></summary>
+      <p class="note">편집기가 만든 파일과, 편집자가 프리미어에서 고쳐 끝낸 파일을 넣으면 그 사이에 고친 내용을 배웁니다. 업체는 파일 이름 맨 앞에서 찾습니다.</p>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+        <div class="drop" id="dropMissA" tabindex="0" role="button"><b>편집기가 만든 파일</b><span id="nameMissA">.prproj 를 끌어다 놓으세요</span></div>
+        <div class="drop" id="dropMissB" tabindex="0" role="button"><b>고쳐 끝낸 파일</b><span id="nameMissB">.prproj 를 끌어다 놓으세요</span></div>
+      </div>
+      <input type="file" id="fileMissA" accept=".prproj" hidden><input type="file" id="fileMissB" accept=".prproj" hidden>
+      <div class="actions"><button class="pri" id="btnMiss" disabled>배우기</button><span class="note" id="missState"></span></div>
+    </details>
     <div class="msg" id="err1" hidden></div>
   </section>
 
@@ -2784,7 +2793,7 @@ function zipStore(name, data) {
 function learnApi() { try { return window.parent !== window && window.parent.learnApi || null; } catch { return null; } }
 async function saveOut(bytes, name) {
   const LA = learnApi(); // 프로그램 안: 저장 창은 프로그램이 띄우고, 만든 내용을 학습용으로 기록해 둔다
-  if (LA && !window.__testSave) { const r = await LA.save({ tool: 'fx', client: st.cur, name, bytes, base: name.replace(/_\d{6}\.prproj$/i, ''), meta: ruleMeta() }); return r.canceled ? '저장을 취소했습니다. 버튼을 다시 누르면 다시 만듭니다.' : r.path + ' 에 저장했습니다. 프리미어에서 고쳐 저장하면 다음에 이 편집기를 열 때 고친 내용을 배웁니다.'; }
+  if (LA && !window.__testSave) { const r = await LA.save({ tool: 'fx', client: st.cur, name, bytes, base: name.replace(/_\d{6}\.prproj$/i, ''), meta: ruleMeta() }); if (r.canceled) return '저장을 취소했습니다. 버튼을 다시 누르면 다시 만듭니다.'; const dt = (name.match(/_(\d{6})_/) || [])[1], dir = String(r.path).replace(/[\\/][^\\/]*$/, ''); return r.path + ' 에 저장했습니다. ' + (dt && !dir.includes(dt) ? '⚠ 작업 폴더가 아닌 곳 같습니다(폴더 이름에 ' + dt + '가 없음). 고친 내용은 이 폴더에서 고쳐 저장해야 저절로 배웁니다. 다른 폴더로 옮겨 고쳤다면 1번 칸의 "놓친 작업 배우기"를 쓰세요.' : '프리미어에서 고쳐 저장하면 다음에 이 편집기를 열 때 고친 내용을 배웁니다.'); }
   if (window.showSaveFilePicker) { try { const h = await window.showSaveFilePicker({ suggestedName: name, types: [{ description: 'Premiere Pro 프로젝트', accept: { 'application/octet-stream': ['.prproj'] } }] }); const w = await h.createWritable(); await w.write(bytes); await w.close(); return name + ' 로 저장했습니다.'; } catch (e) { if (e && e.name === 'AbortError') return '저장을 취소했습니다. 버튼을 다시 누르면 다시 만듭니다.'; } }
   if (st.save) { const zn = name.replace(/\.prproj$/i, '') + '.zip'; await st.save.save({ filename: zn, data: zipStore(name, bytes) }); return zn + ' 로 받았습니다. 압축을 풀면 ' + name + ' 이 나옵니다.'; }
   const a = el('a', { href: URL.createObjectURL(new Blob([bytes])), download: name }); document.body.append(a); a.click(); a.remove(); return name + ' 로 받았습니다.';
@@ -2853,21 +2862,34 @@ function fxClean(items) {
 }
 async function learnFromEdits() {
   const LA = learnApi(); if (!LA) return 0; let n = 0;
-  for (const p of await LA.pending('fx')) {
-    try {
-      const c = st.clients[p.client]; if (!c || !c.tplBytes) continue;
+  for (const p of await LA.pending('fx')) { try { n += await learnPair(LA, p); } catch (e) {} }
+  return n;
+}
+async function learnPair(LA, p) { // p: { id, client, meta, name, mtime, gen, cur }
+      const c = st.clients[p.client]; if (!c || !c.tplBytes) throw new Error('업체 "' + p.client + '"의 템플릿이 이 PC에 없습니다. 위에서 그 업체를 먼저 불러와 주세요.');
       const cat = E.analyzeTemplate(await E.Proj.fromBytes(c.tplBytes, c.tplName));
       const a = E.learnStyle(await E.Proj.fromBytes(new Uint8Array(p.gen), 'made.prproj'), cat).examples, b = E.learnStyle(await E.Proj.fromBytes(new Uint8Array(p.cur), p.name), cat).examples;
-      const items = fxDiff(a, b); if (!items) continue;
+      const items = fxDiff(a, b); if (!items) throw new Error('두 파일에서 효과자막을 맞춰 보지 못했습니다. 같은 영상의 파일인지 확인해 주세요.');
       // 사람이 고친 완성본 자체도 스타일 배우기에 넣는다(최근 5편 유지 → 저절로 최신화). 같은 파일은 새 것으로 바뀐다
       try { const s = E.learnStyle(await E.Proj.fromBytes(new Uint8Array(p.cur), p.name), cat); if (s.count) { s.file = p.name; s.auto = true; s.addedAt = p.mtime || Date.now(); snapStyle(c); addParts(c, [s]); c.savedAt = Date.now(); await DB.put(c); shareClient(c); } } catch (e) {}
       const touched = new Set(items.filter(x => x.kind === 'design' || x.kind === 'text').map(x => x.said + '|' + (x.now != null ? x.now : x.text))).size, /* 문구와 디자인을 둘 다 고친 효과자막은 한 번만 센다 */ removed = items.filter(x => x.kind === 'removed').length;
       items.push({ kind: 'summary', project: p.name, client: p.client, gen: a.length, final: b.length, kept: Math.max(0, a.length - removed - touched), removed, changed: touched, added: items.filter(x => x.kind === 'added').length, rule: (p.meta && p.meta.rule) || null, editor: (() => { try { return window.parent.__me || ''; } catch { return ''; } })() }); // 학습 현황판용 (rule = 만들 때의 규칙 방식, editor = 배울 때 로그인한 사람)
-      await LA.put({ tool: 'fx', client: clientKey(p.client), rec: p.id, mtime: p.mtime, items }); n += items.length - 1;
-    } catch (e) {}
-  }
-  return n;
+      await LA.put({ tool: 'fx', client: clientKey(p.client), rec: p.id, mtime: p.mtime, items }); return items.length - 1;
 }
+/* 놓친 작업 배우기: 다른 폴더로 옮겨 고친 작업은 자동으로 못 찾으니 두 파일을 직접 받는다 */
+const miss = {};
+const missClient = name => { const head = String(name || '').replace(/^쇼츠_/, '').split('_')[0], k = clientKey(head); return Object.keys(st.clients).find(n => clientKey(n) === k) || st.cur; };
+for (const [id, key] of [['A', 'gen'], ['B', 'cur']]) hookDrop('dropMiss' + id, 'fileMiss' + id, async files => { miss[key] = files[0]; $('nameMiss' + id).textContent = files[0].name; $('dropMiss' + id).classList.add('ok'); $('btnMiss').disabled = !(miss.gen && miss.cur); $('missState').textContent = miss.gen && miss.cur ? '업체: ' + missClient(miss.cur.name) : ''; });
+$('btnMiss').onclick = async () => {
+  const LA = learnApi(); if (!LA) { $('missState').textContent = '프로그램(편집 도구 모음)에서만 배울 수 있습니다.'; return; }
+  $('btnMiss').disabled = true; $('missState').textContent = '배우는 중…';
+  try {
+    const key = (miss.gen.name + '|' + miss.cur.name).normalize('NFC'); let h = 0; for (const ch of key) h = (h * 31 + ch.charCodeAt(0)) >>> 0; // 같은 두 파일을 다시 넣으면 그 몫을 새로 바꾼다
+    const n = await learnPair(LA, { id: 'm' + h.toString(36), client: missClient(miss.cur.name), meta: null, name: miss.cur.name, mtime: miss.cur.lastModified, gen: await miss.gen.arrayBuffer(), cur: await miss.cur.arrayBuffer() });
+    $('missState').textContent = '고친 내용 ' + n + '건을 배웠습니다. 학습 현황에서 확인할 수 있습니다.'; loadLearned(n);
+  } catch (e) { $('missState').textContent = '배우지 못했습니다: ' + (e.message || e); }
+  $('btnMiss').disabled = false;
+};
 async function loadLearned(fresh) {
   const LA = learnApi(), box = $('learnNote'); st.learned = []; if (!LA || !st.cur) { box.hidden = true; return; }
   try {
