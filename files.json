@@ -1,88 +1,88 @@
 [
  {
   "path": "hub.html",
-  "size": 90909,
-  "sha256": "bb0df02415ce00492f8d0da29337250e8f463d6855626433cf42fc1681ca225a"
+  "size": 93004,
+  "sha256": "359fb991bc1eea6695e3b7f8f3f6ba5da3bd98f8b2366668a1388f96bd1657fd"
  },
  {
   "path": "pages/cut.html",
-  "size": 264480,
-  "sha256": "6e924efd3ef4f45ee82ca3d684c73eafa08e86ac4a1236842aad1c1371b56c28"
+  "size": 270214,
+  "sha256": "abeb546c029fce8a467498c4fc8e83bdb809217011225132a0463e25ba698191"
  },
  {
   "path": "pages/extract.html",
-  "size": 230217,
-  "sha256": "dcafd39700e096ea207bb86ef400655120a9cb812a7c20569d5e421918b80637"
+  "size": 235951,
+  "sha256": "2e71b44a9d9f18baceeb9c43732862ccee098f80b7ef3b1a9f508a6acb1abd63"
  },
  {
   "path": "pages/fonts.html",
-  "size": 208832,
-  "sha256": "5b61c2ea81196e382bd912a0d65ea9ddd0ef4ef855c9d1d3cc0f8a75d8791fc4"
+  "size": 214566,
+  "sha256": "2f91d04b13b7a1c023c13c2f52113f22160c6d3c35c04992ac3d708cf2be8877"
  },
  {
   "path": "pages/fx.html",
-  "size": 301330,
-  "sha256": "7b9384f63eb503e6fb44403ada9c3af1b30c129c2bb366b3ce8c906dd821f0f1"
+  "size": 307064,
+  "sha256": "6d4cd6448c4fc56bc0981c69d88e77eaef5b0dffaee5615678e363684e7f352f"
  },
  {
   "path": "pages/highlight.html",
-  "size": 235030,
-  "sha256": "cdeb51597cbae6fc5e5dfc2ba8b28c858cd241cf3b97ef56fbaf301e5ce03258"
+  "size": 240764,
+  "sha256": "b1f7030ce5b36076eb21b3cf46882427516633dd7042092fbd55e4fe10002149"
  },
  {
   "path": "pages/nukki.html",
-  "size": 215663,
-  "sha256": "52ea475de8b5d878eff001c8c3743ad0f2fb062e6f9b481ce121b62030febcd4"
+  "size": 221397,
+  "sha256": "0ff2cbe5c08816dfc82cf7d90f5eb9703b693f65825f3e1489446143de145991"
  },
  {
   "path": "pages/omok.html",
-  "size": 215634,
-  "sha256": "517845d999d152f6d51fc3d91ba33a1bdcafdf73b942222f3b9670d0f25215e5"
+  "size": 221368,
+  "sha256": "31d7139c2e4c35f3c2268dbd43e6a0610ee8673ce443ec5d8272f6a28df91adb"
  },
  {
   "path": "pages/shorts.html",
-  "size": 267134,
-  "sha256": "9c36e8779790dbdf0816ddb9c344c6249cb363c58ccfda791b5be6cd4f7fc8c8"
+  "size": 272868,
+  "sha256": "2fc0191b036b0140efa25c7279d4c39daf265fef4099d1bdbce9eaf120bfd776"
  },
  {
   "path": "pages/smoke.html",
-  "size": 215565,
-  "sha256": "0348ec399b6705b63fd405f9fcd35bcb063b97167770da8a21f409f30c1cb40f"
+  "size": 221299,
+  "sha256": "3dd987d6ed3d6ee322a18696bc277ad889cd8fde47022fb4c7b53168297d74b7"
  },
  {
   "path": "pages/spell.html",
-  "size": 237988,
-  "sha256": "9b6662313fdc582e1f97ecbfb533948e28e4cdfb179dd2ed21230d4fb63f7080"
+  "size": 243722,
+  "sha256": "be2fe4be1abeab4733c32b4dd30046947a5549a11d50e4b3f4dc12c1125ce725"
  },
  {
   "path": "pages/stats.html",
-  "size": 217124,
-  "sha256": "f43a8d9f27d7a8714f7a656a6e594171a0c38978e5a7865abf6a0148d97ad9b6"
+  "size": 222858,
+  "sha256": "67b17828496ce17fad60774f3816d29f60336cd0805f0d9ec70db1ce28a6526c"
  },
  {
   "path": "pages/subtime.html",
-  "size": 246369,
-  "sha256": "6ca307d57ef3fbc54049563155deac4462cf98a183fb01424a7a802c06b100cb"
+  "size": 252103,
+  "sha256": "f52cdc8b3d0821ff7fa66651b17e7cd8f18c8eddfba3be973c732b73c352bcbf"
  },
  {
   "path": "pages/subtitle.html",
-  "size": 242121,
-  "sha256": "12cf253bcf67895bfa9f56a65e3ae2f1b48e8c1497b7360f0257831f4c3bb69a"
+  "size": 247855,
+  "sha256": "af0d58cba54675deb4589a47db40b8e0d32eca08727d0a85ea3153732ab0237a"
  },
  {
   "path": "pages/thumb.html",
-  "size": 237123,
-  "sha256": "56d7a9916abc69b64a3cc801ae029d7f92c4a38c60dbcc21c5497cb8496a7374"
+  "size": 242857,
+  "sha256": "731d554a7d91617e6fd3533d82a676d73a584a0ff24df8301174269e5bd63316"
  },
  {
   "path": "pages/usage.html",
-  "size": 206538,
-  "sha256": "099517f77c710be8946d4c04f0408e3e6905d7763985c464e01b28ca942117df"
+  "size": 212272,
+  "sha256": "3bf3d05de104638dde3ac82e15af87bc5dbf6442d576d79d6ce125d1bba591da"
  },
  {
   "path": "pages/vlog.html",
-  "size": 228723,
-  "sha256": "305842cec0021f7f5b1752fc2a2c0a39a03fcc8200cab66226f80916e6149969"
+  "size": 234457,
+  "sha256": "a5b56ee4c408a3aabd56aaa911c629869c45d9248ad133a220a74e824d2c69f3"
  },
  {
   "path": "thumb/jpg.epr",
@@ -117,6 +117,6 @@
  {
   "path": "version.json",
   "size": 73,
-  "sha256": "a4d4b1cc19125e09995979f90aec70d736941203885d2752b9cfb38158588c72"
+  "sha256": "209ba718fbd36593706289a9947fd6752e2067b86db20070cb0a0fe2415b57f8"
  }
 ]

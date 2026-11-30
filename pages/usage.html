@@ -2029,6 +2029,65 @@ function relinkFonts(P, map) {
 const Engine = { __pts: (S, n, W, H) => { const g = gfxOf(S, n); return g.layers.map(L => { const q = xyOf(L.pos); return gfxFwd(g, q[0], q[1], W, H); }); }, TICKS, relinkFonts, hubGpt, cutCompare, splitTwo,showGuide, ST, subtimeDiff, subtimeLearned, learnSubtimeFromProject, unzipEntry, cutTimes, runTiming, parseCaptionXml, parseVrew, energyEnvelope, estimateOffset, alignEojeol, ruleSegments, checkSegments, timeSegments, writeCaptionXml, srtOf, tcOf, analyzeChapterTpl, readTransStyle, buildChapters, Proj, analyzeMid, analyzeShorts, transcript, buildShort, layerTexts, baseName, sec, fbText, spokenLines, hookLen, analyzeTemplate, learnStyle, mergeStyles, buildFx, lcsAlign, analyzeExtractTpl, buildExtract, foreignMedia, guessTplFolder, cleanFolder, fixMediaPaths, buildHighlight, fxRules, fxRuleCheck, fxRuleApply, capTrim, capFixPrompt, capApplyFix, capXml, gptUrl, gptSetup, buildCut, CUT_STRENGTH, cutVoices, cutUnits, cutRules, cutKeep, cutBoundaries, docxText, readTranscript, layerX };
 if (typeof window !== 'undefined') window.Engine = Engine;
 
+/* ---------- GPT 기다림 표시 (모든 편집기 공통) ----------
+   편집기들은 GPT를 모두 fetch(…/chat/completions)로 부른다. 그 요청을 지켜보다가 오른쪽 아래에 "GPT가 쓰는 중" 카드(도는 원·지난 시간·보통 걸리는 시간·진행 막대)를
+   띄우고, 끝나면 "완료되었습니다"로 바꾼다. 다른 탭을 보고 있거나 창이 뒤에 있으면 허브가 완료 알림을 띄운다(hubGptDone).
+   "보통 걸리는 시간"은 이 편집기에서 지난 GPT 요청들이 걸린 시간의 중간값(이 PC에 최근 20번 기억) */
+(function gptWait() {
+  if (typeof window === 'undefined' || !window.fetch || window.__gptWait) return; window.__gptWait = true;
+  const orig = window.fetch.bind(window), page = (location.pathname.split('/').pop() || 'page').replace(/\.html$/, ''), key = 'gpt-wait-' + page;
+  const hist = () => { try { return JSON.parse(localStorage.getItem(key) || '[]'); } catch (e) { return []; } };
+  const remember = s => { try { localStorage.setItem(key, JSON.stringify(hist().concat([s]).slice(-20))); } catch (e) {} };
+  const typical = () => { const h = hist().slice().sort((a, b) => a - b); return h.length ? h[h.length >> 1] : 0; };
+  const mmss = s => { s = Math.max(0, Math.round(s)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+  let active = 0, t0 = 0, timer = null, box = null, hideT = null;
+  function ensure() {
+    if (box) return box; const d = document; if (!d.body) return null;
+    const st = d.createElement('style'); st.textContent = `
+#gptWait{position:fixed;right:16px;bottom:16px;z-index:2147483000;width:min(300px,calc(100vw - 32px));background:var(--panel,#fbfcfe);color:var(--ink,#171b24);border:1px solid var(--line,#d2d8e2);border-left:4px solid var(--accent,#1f5fbf);border-radius:10px;padding:10px 12px;box-shadow:0 8px 24px rgba(0,0,0,.18);display:flex;flex-direction:column;gap:6px;font:14px/1.45 var(--font,"Malgun Gothic",system-ui,sans-serif)}
+#gptWait[hidden]{display:none}
+#gptWait .r{display:flex;align-items:center;gap:10px}
+#gptWait .sp{width:18px;height:18px;border-radius:50%;border:3px solid var(--line,#d2d8e2);border-top-color:var(--accent,#1f5fbf);animation:gptspin .8s linear infinite;flex:none}
+#gptWait.done .sp{animation:none;border-color:var(--ok,#1f6b3b);background:var(--ok,#1f6b3b);position:relative}
+#gptWait.done .sp::after{content:"";position:absolute;left:4px;top:1px;width:4px;height:8px;border:solid #fff;border-width:0 2px 2px 0;transform:rotate(45deg)}
+#gptWait.fail{border-left-color:var(--warn,#8a3a0a)}#gptWait.fail .sp{animation:none;border-color:var(--warn,#8a3a0a)}
+#gptWait b{font-weight:600}#gptWait small{color:var(--mute,#4f5868);font-size:12px}
+#gptWait .bar{height:5px;border-radius:3px;background:var(--line,#d2d8e2);overflow:hidden}#gptWait .bar i{display:block;height:100%;width:0;background:var(--accent,#1f5fbf);transition:width .9s linear}
+#gptWait.done .bar i{background:var(--ok,#1f6b3b)}
+#gptWait .x{margin-left:auto;border:0;background:none;color:var(--mute,#4f5868);cursor:pointer;font-size:16px;padding:0 2px}
+@keyframes gptspin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){#gptWait .sp{animation-duration:3s}}`;
+    d.head.append(st);
+    box = d.createElement('div'); box.id = 'gptWait'; box.setAttribute('role', 'status'); box.setAttribute('aria-live', 'polite'); box.hidden = true;
+    box.innerHTML = '<div class="r"><span class="sp" aria-hidden="true"></span><b class="t"></b><button class="x" type="button" aria-label="닫기">×</button></div><small class="s"></small><div class="bar"><i></i></div>';
+    box.querySelector('.x').onclick = () => { box.hidden = true; }; d.body.append(box); return box;
+  }
+  function paint() {
+    const b = ensure(); if (!b) return; const el = (Date.now() - t0) / 1000, ty = typical();
+    b.querySelector('.t').textContent = 'GPT가 쓰는 중…' + (active > 1 ? ` (${active}건)` : '');
+    b.querySelector('.s').textContent = ty ? `${mmss(el)} 지남 · 보통 ${mmss(ty)} 걸려요` + (el > ty * 1.5 ? ' · 평소보다 오래 걸리는 중' : '') : `${mmss(el)} 지남 · 보통 1~3분 걸려요`;
+    b.querySelector('.bar i').style.width = Math.min(95, ty ? el / ty * 100 : el / 120 * 100) + '%';
+  }
+  function start() {
+    if (active++ === 0) { t0 = Date.now(); clearTimeout(hideT); const b = ensure(); if (b) { b.className = ''; b.hidden = false; } paint(); clearInterval(timer); timer = setInterval(paint, 1000); }
+    else paint();
+  }
+  function finish(ok, err) {
+    if (--active > 0) return paint(); clearInterval(timer); const secs = (Date.now() - t0) / 1000; if (ok) remember(secs);
+    const b = ensure(); if (b) {
+      b.className = ok ? 'done' : 'fail'; b.hidden = false; b.querySelector('.t').textContent = ok ? '완료되었습니다' : 'GPT 응답을 받지 못했습니다';
+      b.querySelector('.s').textContent = ok ? `${mmss(secs)} 걸렸어요. 아래에서 결과를 확인하세요.` : (err && err.message ? err.message.slice(0, 80) : '화면의 오류 안내를 확인하세요.');
+      b.querySelector('.bar i').style.width = ok ? '100%' : '0'; clearTimeout(hideT); hideT = setTimeout(() => { if (!active) b.hidden = true; }, ok ? 8000 : 15000);
+    }
+    try { const P = window.parent; if (P && P !== window && P.hubGptDone) P.hubGptDone({ title: document.title, ok, secs }); } catch (e) {}
+  }
+  window.fetch = async function (input, init) {
+    const url = typeof input === 'string' ? input : (input && input.url) || '';
+    if (!/\/chat\/completions(\?|$)/.test(url)) return orig(input, init);
+    start(); try { const r = await orig(input, init); finish(r.ok); return r; } catch (e) { finish(false, e); throw e; }
+  };
+})();
+
 </script>
 <script>
 'use strict';

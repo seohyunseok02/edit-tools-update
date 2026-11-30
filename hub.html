@@ -91,7 +91,10 @@ nav button[hidden]{display:none}
 #smokeToast[hidden]{display:none}
 #smokeToast b{font-size:15px}
 #omokToast{position:fixed;right:16px;bottom:16px;z-index:41;width:min(320px,calc(100vw - 32px));background:var(--panel);border:1px solid var(--line);border-left:4px solid #3a3a3a;border-radius:10px;padding:12px 14px;box-shadow:0 10px 30px rgba(0,0,0,.2);display:flex;flex-direction:column;gap:8px}
-#omokToast[hidden],#otBtns[hidden]{display:none}
+#omokToast[hidden],#otBtns[hidden],#gptToast[hidden]{display:none}
+#gptToast{position:fixed;right:16px;bottom:16px;z-index:42;width:min(320px,calc(100vw - 32px));background:var(--panel);border:1px solid var(--line);border-left:4px solid #1f6b3b;border-radius:10px;padding:12px 14px;box-shadow:0 10px 30px rgba(0,0,0,.2);display:flex;gap:10px;align-items:flex-start;cursor:pointer}
+#gptToast.fail{border-left-color:#8a3a0a}
+#gptToast b{font-size:15px;flex:1}
 #omokToast b{font-size:15px;cursor:pointer}
 </style>
 </head>
@@ -118,6 +121,7 @@ nav button[hidden]{display:none}
 
 <div id="smokeToast" role="status" hidden><div class="row" style="align-items:flex-start"><b id="stTitle" style="flex:1"></b><button class="x" id="stX" type="button" aria-label="닫기">×</button></div><p class="note" id="stWho"></p><div class="row"><button class="btn pri" id="stGo" type="button">같이 가기</button><button class="btn" id="stPass" type="button">패스</button></div></div>
 <div id="omokToast" role="status" hidden><div class="row" style="align-items:flex-start"><b id="otTitle" style="flex:1"></b><button class="x" id="otX" type="button" aria-label="닫기">×</button></div><div class="row" id="otBtns"><button class="btn pri" id="otGo" type="button">받기</button><button class="btn" id="otNo" type="button">다음에</button></div></div>
+<div id="gptToast" role="status" hidden><b id="gtTitle"></b><button class="x" id="gtX" type="button" aria-label="닫기">×</button></div>
 <dialog id="setDlg" aria-labelledby="setTitle">
   <div class="hd"><h3 id="setTitle">설정</h3><button class="x" type="button" data-close aria-label="닫기">×</button></div>
   <div class="bd">
@@ -324,6 +328,16 @@ setTimeout(omokPoll, 3000);
 window.hubOmok = { me: meName, toast: t => omokMsg(t), put: (rec, it) => omokPut(rec, it ? [Object.assign({ ts: Date.now() }, it)] : []), snapshot: () => omokItems.concat(omokNow), fast: () => { omokFast = Date.now(); },
   poke: async () => { for (let i = 0; omokBusy && i < 600; i++) await new Promise(r => setTimeout(r, 50)); return omokPoll(true); } }; // 오목 탭이 수를 둔 뒤 바로 다시 읽게
 $('omokBtn').onclick = () => open('omok');
+/* GPT 완료 알림: 편집기 안 카드(오른쪽 아래)는 그 탭을 볼 때만 보이므로, 다른 탭을 보고 있거나 창이 뒤에 있을 때만 허브가 알린다. 누르면 그 편집기로 */
+let gptToastTab = null, gptToastT = null;
+window.hubGptDone = ({ title, ok, secs }) => {
+  const id = Object.keys(frames).find(k => { try { return frames[k].contentDocument.title === title; } catch (e) { return false; } }), name = (TOOLS.find(t => t[0] === id) || [])[1] || title;
+  const sameTab = id === cur; if (sameTab && document.hasFocus()) return; // 그 편집기를 보고 있으면 편집기 안 카드로 충분
+  const m = Math.floor(secs / 60), s = String(Math.round(secs % 60)).padStart(2, '0'), msg = ok ? `✓ ${name}: GPT 판단이 끝났습니다 (${m}:${s})` : `${name}: GPT 응답을 받지 못했습니다`;
+  if (!sameTab) { gptToastTab = id; $('gtTitle').textContent = msg; $('gptToast').classList.toggle('fail', !ok); $('gptToast').hidden = false; clearTimeout(gptToastT); gptToastT = setTimeout(() => { $('gptToast').hidden = true; }, 20000); } /* 같은 탭이면 허브 카드는 띄우지 않고(편집기 카드와 겹침) 윈도우 알림만 */
+  if (!document.hasFocus()) { try { const n = new Notification(msg, { body: '눌러서 편집 도구 모음을 여세요', tag: 'gpt-done' }); n.onclick = () => { window.focus(); if (gptToastTab) open(gptToastTab); }; } catch (e) {} }
+};
+$('gptToast').onclick = e => { $('gptToast').hidden = true; if (e.target.id !== 'gtX' && gptToastTab) open(gptToastTab); };
 $('otGo').onclick = () => omokAnswer(true); $('otNo').onclick = () => omokAnswer(false);
 $('otX').onclick = () => { $('omokToast').hidden = true; omokInv = null; };
 $('otTitle').onclick = () => { if (!omokInv) { $('omokToast').hidden = true; open('omok'); } };
@@ -602,7 +616,7 @@ function onFrameLoad(id) {
 }
 
 /* ================= 버전 · 업데이트 알림 · 학습 폴더 (예전 프로그램 틀에는 없을 수 있다) ================= */
-const VER_LABEL = 'ver.1130.97'; // 배포할 때 publish-update.js 가 "ver.월일.번호"로 채운다
+const VER_LABEL = 'ver.1130.99'; // 배포할 때 publish-update.js 가 "ver.월일.번호"로 채운다
 const ver = $('ver');
 if (window.appUpdate) {
   appUpdate.info().then(i => { ver.textContent = VER_LABEL.endsWith('.' + i.n) ? VER_LABEL : 'ver.' + i.n; }).catch(() => {});
