@@ -93,6 +93,8 @@ details summary{cursor:pointer;color:var(--mute);font-size:13px}
       <span class="note" id="findState"></span>
     </div>
     <label class="note">그대로 둘 낱말 (쉼표로 구분: 병원 이름, 제품 이름, 일부러 쓴 표현) <input type="text" id="keep" placeholder="예: 제오민, 코어톡스, 울쎄라" style="width:100%"></label>
+    <label class="note" for="cRules">업체 표기 규칙 <span id="cWho">(프로젝트 파일 이름에서 업체를 찾아 저절로 채웁니다. 비워 두어도 검사됩니다)</span></label>
+    <textarea id="cRules" rows="2" style="width:100%;min-height:52px" placeholder="예) 영어 표현은 영어로 (PRP, MRI)&#10;예) 나이는 숫자로: 스무 살 → 20살"></textarea>
     <div id="gptBox" class="kv" hidden>
       <h3>GPT 연결 (OpenAI API)</h3>
       <div class="row"><label for="gptKey">API 키</label><input type="password" id="gptKey" placeholder="sk-…" autocomplete="off" style="flex:2;min-width:160px"><button id="btnModels">모델 불러오기</button></div>
@@ -1960,13 +1962,17 @@ function runTiming(o) {
 /* ---------- 자막 교정 (브루 XML 그대로일 때): 맞춤법·띄어쓰기는 GPT, 줄 끝 온점·반점 지우기는 규칙. 자막 수·시간·구조는 그대로 ---------- */
 // 말끝(줄 끝·띄어쓰기 앞)의 온점·반점은 모두 지운다. 숫자 안(3.5, 1,000)과 말줄임(...)·물음표·느낌표는 둔다
 const capTrim = s => String(s).replace(/(?<![.\d])[.,。、](?![.\d])(?=["'”’」』)\]]*(\s|$))/g, '').replace(/[ \t]{2,}/g, ' ').replace(/\s+$/, '');
+// 숫자 바로 뒤 단위를 한글로 적은 것은 영어 단위로 ("1밀리미터가" → "1mm가"). 숫자 없이 쓴 낱말("밀리미터 단위")은 둔다
+const UNITS = [['나노미터', 'nm'], ['밀리미터', 'mm'], ['미리미터', 'mm'], ['센티미터', 'cm'], ['센치미터', 'cm'], ['킬로미터', 'km'], ['밀리그램', 'mg'], ['미리그램', 'mg'], ['킬로그램', 'kg'], ['밀리리터', 'ml'], ['미리리터', 'ml'], ['씨씨', 'cc'], ['퍼센트', '%'], ['프로', '%'], ['센치', 'cm'], ['센티', 'cm'], ['미리', 'mm'], ['그램', 'g'], ['리터', 'L']];
+// 긴 단위 낱말(3자 이상: 밀리미터·퍼센트 등)은 숫자가 없어도 바꾼다("밀리미터 단위로" → "mm 단위로"). 짧은 말(미리·프로·그램·센티)은 숫자 뒤일 때만 — "미리 예약", "프로 선수"는 단위가 아니다
+const unitFix = s => String(s).replace(new RegExp('(\\d)?(\\s?)(' + UNITS.map(u => u[0]).join('|') + ')', 'g'), (m, d, sp, w) => d ? d + UNITS.find(u => u[0] === w)[1] : w.length >= 3 ? sp + UNITS.find(u => u[0] === w)[1] : m);
 function capFixPrompt(cap, script) {
   return `너는 한국어 영상 자막 교정자다. 아래 자막 줄마다 맞춤법과 띄어쓰기만 고쳐라.
 - 말투·어휘·어순·내용은 바꾸지 마라. 입말 그대로 둔다(예: "근데", "되게", "~거든요", "막"). 더 좋은 표현으로 바꾸지 마라.
 - 줄을 합치거나 나누지 마라. 번호마다 한 줄이다.
 - 영어 약어를 한글 소리로 적은 것은 영어 대문자로 바꿔라(예: "에스엔에스" → "SNS", "엠알아이" → "MRI", "씨티" → "CT", "엘이디" → "LED", "유브이" → "UV", "피알피" → "PRP", "에스피에프" → "SPF"). 레이저·크림·필러처럼 우리말로 굳은 외래어와 써마지·울쎄라 같은 시술·제품 이름은 한글 그대로 둔다.
 - 의학 용어(질환명, 시술명, 성분·약 이름, 몸 부위)는 표준 표기로 정확하게 적어라. 받아쓰기가 잘못 들은 것이 분명하면 앞뒤 뜻에 맞는 정확한 용어로 고친다(예: "나이아신 아마이드" → "나이아신아마이드", "히알루론 산" → "히알루론산"처럼 성분 이름은 화장품·의약품 성분 표준 표기로). 확실하지 않으면 바꾸지 마라.
-- 사람 이름, 병원 이름, 숫자 값은 철자를 바꾸지 마라(띄어쓰기만 맞춘다. 예: "3만번" → "3만 번").
+- 사람 이름, 병원 이름, 숫자 값은 철자를 바꾸지 마라(띄어쓰기만 맞춘다. 예: "3만번" → "3만 번"). 숫자 뒤 단위(밀리미터→mm, 센티미터→cm, 킬로그램→kg, 씨씨→cc, 퍼센트→%)는 프로그램이 영어 단위로 바꾸니 신경 쓰지 마라.
 - 말끝의 온점(.)과 반점(,)은 프로그램이 모두 지우니 신경 쓰지 마라. 물음표·느낌표·따옴표는 그대로 둔다.
 - 고칠 것이 없는 줄은 적지 마라. 바꾼 줄만 적는다.
 ${script ? `
@@ -1986,7 +1992,7 @@ ${cap.clips.map((c, i) => `${i} | ${c.text}`).join('\n')}`;
 function capApplyFix(cap, ans) {
   // 영어 약어로 바꾼 줄도 받도록 알파벳은 우리말 이름으로 읽어 비교한다 (SNS → 에스엔에스)
   const ABC = '에이 비 씨 디 이 에프 지 에이치 아이 제이 케이 엘 엠 엔 오 피 큐 알 에스 티 유 브이 더블유 엑스 와이 지'.split(' ');
-  const texts = cap.clips.map(c => c.text), got = new Map(), changed = [], rejected = [], norm = s => String(s || '').replace(/[A-Za-z]/g, ch => ABC[ch.toUpperCase().charCodeAt(0) - 65]).replace(/[\s.,!?~"'“”‘’·…:;()\-]/g, '');
+  const texts = cap.clips.map(c => c.text), got = new Map(), changed = [], rejected = [], norm = s => unitFix(s || '').replace(/[A-Za-z]/g, ch => ABC[ch.toUpperCase().charCodeAt(0) - 65]).replace(/[\s.,!?~"'“”‘’·…:;()\-]/g, '');
   const bySc = new Set();
   for (const x of (ans && Array.isArray(ans.lines) ? ans.lines : [])) { const i = +x.i; if (Number.isInteger(i) && i >= 0 && i < texts.length && typeof x.t === 'string' && x.t.trim()) { got.set(i, x.t.replace(/\s+/g, ' ').trim()); if (x.s) bySc.add(i); } }
   texts.forEach((t, i) => {
@@ -1994,7 +2000,7 @@ function capApplyFix(cap, ans) {
     if (got.has(i)) { const a = norm(t), b = norm(v), L = a && b ? lcsAlign(a, b).len : 0, same = L / Math.max(a.length, b.length || 1);
       // 대본을 보고 바꾼 줄은 낱말 표기만 바꿨어야 한다: 대본 말이 들어가거나 한 말이 빠졌으면(더하거나 뺀 글자 6자 넘게) 받지 않는다
       if (same < 0.75 || (bySc.has(i) && (b.length - L > 6 || a.length - L > 6))) { rejected.push({ i, from: t, to: v }); v = t; } }
-    v = capTrim(v); if (v !== t) changed.push({ i, from: t, to: v, by: got.has(i) && !rejected.some(r => r.i === i) ? (capTrim(t) === v ? 'trim' : bySc.has(i) ? 'script' : 'gpt') : 'trim' }); texts[i] = v;
+    v = unitFix(capTrim(v)); if (v !== t) changed.push({ i, from: t, to: v, by: got.has(i) && !rejected.some(r => r.i === i) ? (unitFix(capTrim(t)) === v ? 'trim' : bySc.has(i) ? 'script' : 'gpt') : 'trim' }); texts[i] = v;
   });
   return { texts, changed, rejected };
 }
@@ -2070,7 +2076,7 @@ function relinkFonts(P, map) {
   }
   return { layers, skipped, count };
 }
-const Engine = { __pts: (S, n, W, H) => { const g = gfxOf(S, n); return g.layers.map(L => { const q = xyOf(L.pos); return gfxFwd(g, q[0], q[1], W, H); }); }, TICKS, relinkFonts, hubGpt, cutCompare, splitTwo,showGuide, ST, subtimeDiff, subtimeLearned, learnSubtimeFromProject, unzipEntry, cutTimes, runTiming, parseCaptionXml, parseVrew, energyEnvelope, estimateOffset, alignEojeol, ruleSegments, checkSegments, timeSegments, writeCaptionXml, srtOf, tcOf, analyzeChapterTpl, readTransStyle, buildChapters, Proj, analyzeMid, analyzeShorts, transcript, buildShort, layerTexts, baseName, sec, fbText, spokenLines, hookLen, analyzeTemplate, learnStyle, mergeStyles, buildFx, lcsAlign, analyzeExtractTpl, buildExtract, foreignMedia, guessTplFolder, cleanFolder, fixMediaPaths, buildHighlight, fxRules, fxRuleCheck, fxRuleApply, capTrim, capFixPrompt, capApplyFix, capXml, gptUrl, gptSetup, buildCut, CUT_STRENGTH, cutVoices, cutUnits, cutRules, cutKeep, cutBoundaries, docxText, readTranscript, layerX };
+const Engine = { __pts: (S, n, W, H) => { const g = gfxOf(S, n); return g.layers.map(L => { const q = xyOf(L.pos); return gfxFwd(g, q[0], q[1], W, H); }); }, TICKS, relinkFonts, hubGpt, cutCompare, splitTwo,showGuide, ST, subtimeDiff, subtimeLearned, learnSubtimeFromProject, unzipEntry, cutTimes, runTiming, parseCaptionXml, parseVrew, energyEnvelope, estimateOffset, alignEojeol, ruleSegments, checkSegments, timeSegments, writeCaptionXml, srtOf, tcOf, analyzeChapterTpl, readTransStyle, buildChapters, Proj, analyzeMid, analyzeShorts, transcript, buildShort, layerTexts, baseName, sec, fbText, spokenLines, hookLen, analyzeTemplate, learnStyle, mergeStyles, buildFx, lcsAlign, analyzeExtractTpl, buildExtract, foreignMedia, guessTplFolder, cleanFolder, fixMediaPaths, buildHighlight, fxRules, fxRuleCheck, fxRuleApply, capTrim, unitFix, capFixPrompt, capApplyFix, capXml, gptUrl, gptSetup, buildCut, CUT_STRENGTH, cutVoices, cutUnits, cutRules, cutKeep, cutBoundaries, docxText, readTranscript, layerX };
 if (typeof window !== 'undefined') window.Engine = Engine;
 
 /* ---------- GPT 기다림 표시 (모든 편집기 공통) ----------
@@ -2158,7 +2164,7 @@ hookDrop('dropM', 'fileM', async files => {
   show('err1', ''); $('nameM').textContent = files[0].name + ' 여는 중…'; await new Promise(r => setTimeout(r, 30));
   try {
     const bytes = new Uint8Array(await files[0].arrayBuffer()), P = await E.Proj.fromBytes(bytes, files[0].name);
-    st.M = P; st.mBytes = bytes; try { E.learnSubtimeFromProject(P, learnApi()).catch(() => {}); } catch (e) {} st.seqs = P.seqs().map(s => ({ s, n: s.vtracks.reduce((a, t) => a + P.items(t).filter(c => P.info(c).kind === 'text').length, 0) })).filter(x => x.n).map(x => ({ ...x, all: x.s.vtracks.reduce((a, t) => a + P.items(t).length, 0) })).sort((a, b) => b.all - a.all); // 본편 시퀀스(클립이 가장 많은 것)를 먼저 고른다
+    st.M = P; st.mBytes = bytes; st.name = files[0].name; loadRules(); try { E.learnSubtimeFromProject(P, learnApi()).catch(() => {}); } catch (e) {} st.seqs = P.seqs().map(s => ({ s, n: s.vtracks.reduce((a, t) => a + P.items(t).filter(c => P.info(c).kind === 'text').length, 0) })).filter(x => x.n).map(x => ({ ...x, all: x.s.vtracks.reduce((a, t) => a + P.items(t).length, 0) })).sort((a, b) => b.all - a.all); // 본편 시퀀스(클립이 가장 많은 것)를 먼저 고른다
     if (!st.seqs.length) throw new Error('이 프로젝트에서 글자가 든 그래픽을 찾지 못했습니다.');
     const sel = $('seqSel'); sel.textContent = ''; st.seqs.forEach((x, i) => sel.append(el('option', { value: i, text: `${x.s.name} (글자 클립 ${x.n}개)` })));
     $('nameM').textContent = files[0].name; $('dropM').classList.add('ok'); $('seqRow').hidden = false; readSeq();
@@ -2188,31 +2194,53 @@ function readSeq() {
 function ready() { const ok = !!(st.M && st.rows.length); $('s2').classList.toggle('off', !ok); $('s3').classList.toggle('off', !ok); $('s4').classList.toggle('off', !ok); }
 
 /* ---------- 2. 검사 ---------- */
+/* 같은 영상에서 한 번만 나온 낱말이 자주(3번 이상) 나온 낱말과 자모 하나만 다르면 오타 후보 ("취짐" ~ "취침" 9번). 둘 다 맞는 말도 섞이므로 GPT에게 힌트로만 준다 */
+function nearWords(texts) {
+  const jamo = w => [...w].map(c => { const k = c.charCodeAt(0) - 0xAC00; return k < 0 || k > 11171 ? c : String.fromCharCode(0x1100 + (k / 588 | 0), 0x1161 + ((k % 588) / 28 | 0)) + (k % 28 ? String.fromCharCode(0x11A7 + k % 28) : ''); }).join('');
+  const ed1 = (a, b) => { if (Math.abs(a.length - b.length) > 1) return false; let i = 0; while (i < a.length && a[i] === b[i]) i++; return a.slice(i + 1) === b.slice(i + 1) || a.slice(i) === b.slice(i + 1) || a.slice(i + 1) === b.slice(i); };
+  const cnt = new Map(); for (const t of texts) for (const w of String(t).match(/[가-힣]{2,}/g) || []) { const s = w.replace(/(은|는|이|가|을|를|에|의|도|로|으로|에서|하고|해서|하는|해야)$/, ''); if (s.length >= 2) cnt.set(s, (cnt.get(s) || 0) + 1); }
+  const ws = [...cnt.keys()], J = new Map(ws.map(w => [w, jamo(w)])), out = [];
+  for (const a of ws) if (cnt.get(a) === 1) { const b = ws.filter(b => cnt.get(b) >= 3 && b.length === a.length && ed1(J.get(a), J.get(b))).sort((x, y) => cnt.get(y) - cnt.get(x))[0]; if (b) out.push(`${a}(${b} ${cnt.get(b)}번)`); }
+  return out.slice(0, 60);
+}
+/* 효과자막과 같은 때(앞 2초 ~ 뒤 4초) 나온 말자막: 효과자막에서 낱말이 빠진 것("12로" ← 말자막 "12시는")을 GPT가 볼 수 있게 */
+function spokenNear(u) {
+  if (u.where.every(r => r.kind === '말자막')) return ''; const t = u.where[0].t;
+  const near = st.rows.filter(r => r.kind === '말자막' && r.t >= t - 2 * T && r.t <= t + 4 * T).map(r => toShow(r.text)); return near.length ? `   (같은 때 말자막: ${near.slice(0, 3).join(' / ')})` : '';
+}
+/* 숫자 뒤 단위는 GPT 없이 바로 영어 단위로 ("1밀리미터" → "1mm") */
+function unitFixes() {
+  for (const u of st.uniq) { const rf = readFixed(toShow(ruleFix(u.shown)), u); if (rf.fixed !== u.text) st.fixes.push({ u, fixed: rf.fixed, segs: rf.segs, why: E.unitFix(u.shown) === ruleFix(u.shown) ? '단위는 영어로' : '편집자들이 고친 대로', on: true, risky: false, rule: true }); }
+}
 function prompts() {
-  const keep = $('keep').value.split(',').map(x => x.trim()).filter(Boolean), chunks = []; let cur = [], len = 0;
-  st.uniq.forEach((u, i) => { const line = `${i} | ${toShow(u.shown)}`; if (len + line.length > 9000 && cur.length) { chunks.push(cur); cur = []; len = 0; } cur.push(line); len += line.length + 1; }); if (cur.length) chunks.push(cur);
+  const keep = $('keep').value.split(',').map(x => x.trim()).filter(Boolean), chunks = [], near = nearWords(st.rows.map(r => r.text)); let cur = [], len = 0;
+  // 한 번에 너무 많이 보내면 한 글자 오타를 지나친다 → 4천 자씩 나눠 묻는다
+  st.uniq.forEach((u, i) => { const line = `${i} | ${toShow(ruleFix(u.shown))}${spokenNear(u)}`; if (len + line.length > 4000 && cur.length) { chunks.push(cur); cur = []; len = 0; } cur.push(line); len += line.length + 1; }); if (cur.length) chunks.push(cur);
   return chunks.map((lines, k) => `너는 한국어 교정자다. 아래는 유튜브 영상의 자막 문장들이다(말자막과 화면 강조 자막). 맞춤법, 띄어쓰기, 오탈자가 틀린 문장만 찾아 고쳐라.
 
 규칙
 - 고칠 것: 맞춤법 오류, 띄어쓰기 오류, 오탈자, 잘못 쓴 낱말(예: "됬다"→"됐다", "몇일"→"며칠", "않되"→"안 되", "할께요"→"할게요").
-- 고치지 말 것: 말투와 구어체("~거든요", "~잖아요", "뭐", "좀"), 문장 끝을 다듬는 일, 낱말을 더 좋은 표현으로 바꾸는 일, 느낌표·물음표·말줄임표·이모지·특수기호, 마침표가 없는 것, 숫자와 단위의 표기 방식, 영어와 외래어 표기, 병원·의사·제품·기기·시술 이름. 자막이라 일부러 짧게 끊어 쓴 문장도 그대로 둔다.
+- 고치지 말 것: 말투와 구어체("~거든요", "~잖아요", "뭐", "좀"), 문장 끝을 다듬는 일, 낱말을 더 좋은 표현으로 바꾸는 일, 느낌표·물음표·말줄임표·이모지·특수기호, 마침표가 없는 것, 숫자를 아라비아 숫자로 쓸지 한글로 쓸지, 숫자 뒤 단위(프로그램이 mm·cm·kg처럼 영어로 바꾼다), 영어와 외래어 표기, 병원·의사·제품·기기·시술 이름. 자막이라 일부러 짧게 끊어 쓴 문장도 그대로 둔다.
 - "↵"는 자막 안의 줄바꿈이다. 위치와 개수를 그대로 둬라.
 - "¦"는 한 줄 안에서 글자 색이나 줄이 바뀌는 자리다. 고친 문장에도 같은 개수로, 같은 낱말 사이에 그대로 남겨 둬라. "¦" 바로 앞뒤의 띄어쓰기는 판단하지 마라(줄이 바뀌는 자리일 수 있다).
-- 확실히 틀린 것만 고쳐라. 둘 다 맞는 표기이거나 확신이 없으면 고치지 마라. 틀린 곳이 없는 문장은 답에 넣지 마라.${keep.length ? '\n- 다음 낱말은 그대로 둬라: ' + keep.join(', ') : ''}${learnedText()}
+- 효과자막 뒤 괄호의 "같은 때 말자막"은 그 자리에서 실제로 한 말이다(괄호는 검사 대상이 아니다). 효과자막에서 낱말이나 글자가 빠져 말자막과 뜻이 달라졌으면 채워 고쳐라(예: 말자막 "12시는 좀 넘기지 말자", 효과자막 "마지노선은 12로!" → "마지노선은 12시로!"). 요약·줄임은 정상이니 뜻이 같으면 고치지 마라. 이렇게 고친 것은 why에 "말자막과 다름"이라고 적어라.
+- 확실히 틀린 것만 고쳐라. 둘 다 맞는 표기이거나 확신이 없으면 고치지 마라. 틀린 곳이 없는 문장은 답에 넣지 마라.${near.length ? '\n- 다음 낱말은 이 영상에서 한 번만 나오고, 괄호 안의 자주 나온 낱말과 한 글자만 다르다. 오타일 수 있으니 그 낱말이 든 문장을 꼭 다시 보고, 오타면 고쳐라(둘 다 맞는 말이면 두어라): ' + near.join(', ') : ''}${rulesText()}${keep.length ? '\n- 다음 낱말은 그대로 둬라: ' + keep.join(', ') : ''}${learnedText()}
 
 아래 모양의 JSON만 답하라. 설명이나 다른 말은 붙이지 마라. 틀린 문장이 하나도 없으면 {"fixes":[]} 라고 답하라.
-{"fixes":[{"n":12,"fixed":"고친 문장 전체","why":"띄어쓰기"}]}
+{"fixes":[{"n":12,"fixed":"고친 문장 전체","why":"띄어쓰기","k":"띄어쓰기"}]}
+k는 고친 종류 하나다: "띄어쓰기" / "맞춤법"(철자 규칙이 틀림·오탈자: 됬다, 할께요, 취짐) / "낱말"(틀리지 않은 낱말·조사·어미를 다른 말로 바꿈, 예: 자시는→주무시는, 몸을→몸이) / "말자막"(말자막과 비교해 빠진 글자를 채움) / "업체"(업체 표기 규칙을 따름). 한 문장에 여러 종류면 "낱말"이 있으면 "낱말", 아니면 가장 중요한 것 하나.
 
 문장 (번호 | 문장)${chunks.length > 1 ? ` — 전체 ${chunks.length}묶음 중 ${k + 1}번째` : ''}
 ${lines.join('\n')}`);
 }
 function applyFixes(j) {
   for (const x of (j && j.fixes) || []) {
-    const u = st.uniq[+x.n]; if (!u) continue; const rf = readFixed(String(x.fixed || ''), u), fixed = rf.fixed; if (!fixed.trim() || fixed === u.text) continue;
-    if (st.fixes.some(f => f.u === u)) continue;
+    const u = st.uniq[+x.n]; if (!u) continue; const rf = readFixed(ruleFix(String(x.fixed || '')), u), fixed = rf.fixed; if (!fixed.trim() || fixed === u.text) continue;
+    const had = st.fixes.findIndex(f => f.u === u); if (had >= 0 && !st.fixes[had].rule) continue; if (had >= 0) st.fixes.splice(had, 1); // 단위만 바꾼 줄에 GPT가 다른 고침도 냈으면 GPT 답(단위도 바뀐 것)으로
     // 줄바꿈 개수가 달라졌거나 글자가 너무 많이 바뀐 답은 맞춤법 교정이 아니므로 기본으로 체크를 풀어 둔다
     const same = E.lcsAlign(u.text, fixed).len, ratio = same / Math.max(u.text.length, fixed.length), brOk = u.text.split(CR).length === fixed.split(CR).length;
-    st.fixes.push({ u, fixed, segs: rf.segs, why: String(x.why || ''), on: ratio >= 0.6 && brOk, risky: !(ratio >= 0.6 && brOk) });
+    const word = String(x.k || '') === '낱말'; // 맞는 말을 다른 말로 바꾼 것은 사람이 고르게 체크를 풀어 둔다
+    st.fixes.push({ u, fixed, segs: rf.segs, why: String(x.why || ''), on: ratio >= 0.6 && brOk && !word, risky: !(ratio >= 0.6 && brOk), note: word ? '다른 낱말로 바꿈 — 확인 필요' : '' });
   }
   st.fixes.sort((a, b) => a.u.where[0].t - b.u.where[0].t); st.got++; renderFixes();
 }
@@ -2234,7 +2262,7 @@ function renderFixes() {
     const d = diffNodes(f.u.text, f.fixed), w = f.u.where, inp = el('input', { type: 'text', id: 'fi-' + i }); inp.value = toShow(f.segs ? f.segs.join(SEP) : f.fixed); inp.onchange = () => { const rf = readFixed(inp.value, f.u); f.fixed = rf.fixed; f.segs = rf.segs; renderFixes(); };
     const kinds = [...new Set(w.map(x => x.kind))].join(', ');
     box.append(el('div', { class: 'fix' + (f.on ? '' : ' offx') }, cb, el('div', {},
-      el('div', { class: 'meta' }, el('span', { text: w.slice(0, 3).map(x => tc(x.t / T)).join(', ') + (w.length > 3 ? ` 외 ${w.length - 3}곳` : '') }), el('span', { class: 'tag', text: kinds }), f.why ? el('span', { text: f.why }) : null, f.risky ? el('span', { class: 'tag', text: '많이 바뀜 — 확인 필요' }) : null),
+      el('div', { class: 'meta' }, el('span', { text: w.slice(0, 3).map(x => tc(x.t / T)).join(', ') + (w.length > 3 ? ` 외 ${w.length - 3}곳` : '') }), el('span', { class: 'tag', text: kinds }), f.why ? el('span', { text: f.why }) : null, f.risky ? el('span', { class: 'tag', text: '많이 바뀜 — 확인 필요' }) : f.note ? el('span', { class: 'tag', text: f.note }) : null),
       el('div', { class: 'was' }, d.was), el('div', { class: 'now' }, el('span', { class: 'arrow', text: '→' }), el('span', {}, d.now)), el('div', { class: 'now' }, el('span', { class: 'note', text: '고쳐 쓰기' }), inp))));
   });
   $('btnBuild').disabled = !on.length; $('btnReport').disabled = !st.fixes.length;
@@ -2287,7 +2315,7 @@ function showQueue() {
   box.scrollIntoView({ block: 'center', behavior: 'smooth' });
 }
 $('btnFind').onclick = async () => {
-  show('err2', ''); $('btnFind').disabled = true; st.fixes = []; st.got = 0; renderFixes(); const ps = prompts(), md = mode();
+  show('err2', ''); $('btnFind').disabled = true; st.fixes = []; st.got = 0; unitFixes(); renderFixes(); const ps = prompts(), md = mode();
   try {
     if (md === 'manual') { st.queue = ps.map((prompt, k) => ({ prompt, k, total: ps.length })); showQueue(); }
     else for (let k = 0; k < ps.length; k++) { $('findState').textContent = `${md === 'gpt' ? 'GPT' : 'Claude'}가 검사하는 중… ${k + 1}/${ps.length}`; applyFixes(md === 'gpt' ? await askGpt(ps[k]) : await st.ask(ps[k])); }
@@ -2388,11 +2416,34 @@ async function learnFromEdits() {
 async function loadLearned(fresh) {
   const LA = learnApi(), box = $('learnNote'); st.learned = []; if (!LA) return;
   try {
-    const r = await LA.load({ tool: 'spell', client: '공통' }), cnt = new Map();
-    for (const x of r.items || []) { if (x.kind !== 'pair' || typeof x.was !== 'string' || typeof x.now !== 'string' || !spellPairOk(x.was, x.now)) continue; /* 예전에 잘못 배운 짝은 쓰지 않는다(기록은 그대로) */ const k = x.was + '\u0000' + x.now; cnt.set(k, (cnt.get(k) || 0) + 1); }
+    const r = await LA.load({ tool: 'spell', client: '공통' }), cnt = new Map(), hours = new Map();
+    for (const x of r.items || []) { if (x.kind !== 'pair' || typeof x.was !== 'string' || typeof x.now !== 'string' || !spellPairOk(x.was, x.now)) continue; /* 예전에 잘못 배운 짝은 쓰지 않는다(기록은 그대로) */ const k = x.was + '\u0000' + x.now; cnt.set(k, (cnt.get(k) || 0) + 1); if (!hours.has(k)) hours.set(k, new Set()); hours.get(k).add(Math.floor((x.at || 0) / 3600000)); }
+    // shortcut: 같은 프로젝트를 두 번 저장한 기록을 1시간 단위로 묶어 한 번으로 센다. 기록에 프로젝트 이름이 생기면 그것으로 센다
+    const wasOf = new Map(); for (const [k, h] of hours) { const [was, now] = k.split('\u0000'); if (h.size >= 2 && was.length >= 2) wasOf.set(was, wasOf.has(was) && wasOf.get(was) !== now ? null : now); }
+    st.sure = [...wasOf].filter(([, now]) => now).map(([was, now]) => ({ was, now })); // 같은 낱말을 서로 다르게 고친 기록이 있으면 GPT에 맡긴다
     st.learned = [...cnt.entries()].sort((a, b) => b[1] - a[1]).slice(0, 80).map(([k, n]) => { const [was, now] = k.split('\u0000'); return { was, now, n }; });
     box.hidden = false; box.textContent = (fresh ? `프리미어에서 고친 내용을 새로 ${fresh}건 배웠습니다. ` : '') + (st.learned.length ? `편집자들이 직접 고친 낱말 ${st.learned.length}가지(${r.people}명)를 검사 요청문에 넣습니다.` : '아직 편집자가 고친 기록이 없습니다. 고친 프로젝트를 프리미어에서 다시 고쳐 저장하면 다음부터 배웁니다.') + (r.shared ? '' : ' (공유 학습 폴더가 연결되지 않아 이 PC의 기록만 씁니다)');
   } catch (e) { box.hidden = true; }
+}
+/* 업체 표기 규칙: 파일 이름 첫 조각("바이탈성형외과_261112_…")이 업체. 업체를 못 찾거나 칸이 비어 있어도 검사는 그대로 된다 */
+const clientOf = n => { const p = String(n || '').split('_'); return p.length > 1 ? p[0].trim() : ''; };
+const clientKey = n => { let k = String(n || '').normalize('NFC').toLowerCase().replace(/[\s\-_.·,()\[\]{}'"]/g, ''); const t = k.replace(/(의원|병원|클리닉|clinic)$/, ''); if (t.length >= 2) k = t; return k; }; // 컷편집·학습 현황과 같은 규칙
+async function loadRules() {
+  const c = clientOf(st.name), k = clientKey(c); $('cWho').textContent = c ? `(업체: ${c} — 적어 두면 이 업체 검사마다 들어갑니다. 비워 두어도 됩니다)` : '(파일 이름에서 업체를 찾지 못했습니다. 적으면 이번 검사에만 씁니다)';
+  $('cRules').value = k ? (store.get('spell-cnote-' + k) || {}).text || '' : '';
+  const LA = learnApi(); if (!LA || !k) return;
+  try { const x = ((await LA.load({ tool: 'spellnote', client: k })).items || []).filter(i => i && i.kind === 'memo').sort((a, b) => (b.ts || 0) - (a.ts || 0))[0]; const mine = store.get('spell-cnote-' + k); if (x && (!mine || (mine.ts || 0) < x.ts)) { $('cRules').value = x.text || ''; store.set('spell-cnote-' + k, { text: x.text || '', ts: x.ts }); } } catch (e) {}
+}
+$('cRules').addEventListener('change', async () => {
+  const k = clientKey(clientOf(st.name)); if (!k) return; const o = { text: $('cRules').value.trim(), ts: Date.now() }; store.set('spell-cnote-' + k, o);
+  const LA = learnApi(); if (LA) { try { await LA.put({ tool: 'spellnote', client: k, rec: 'memo', items: [{ kind: 'memo', text: o.text, ts: o.ts }] }); } catch (e) {} } // 같은 업체를 검사하는 다른 PC도 받는다
+});
+function rulesText() { const t = $('cRules').value.trim(); return t ? '\n- 이 업체의 표기 규칙이다. 반드시 따르고, 위 규칙과 부딪치면 이것을 따른다(이렇게 고친 것은 k를 "업체"로):\n' + t.split(/\n+/).map(x => '  · ' + x.trim()).filter(x => x.length > 4).join('\n') + '\n  (업체 규칙에 "영어로"가 있어도 한국어로 굳은 외래어(다이어트, 패턴, 리듬, 베스트, 유튜브, 인스타그램, 도파민)는 영어로 옮기지 마라. 원래 영어로 쓰는 약어·단위·영어 낱말을 한글 소리로 적은 것(엠알아이→MRI, 피알피→PRP, 오케이→OK)만 영어로 쓴다. 규칙이 그 낱말을 콕 집어 말하면 규칙을 따른다)' : ''; }
+/* 편집자들이 서로 다른 때(1시간 넘게 떨어진 기록) 두 번 이상 똑같이 고친 낱말은 GPT 없이 바로 고친다 */
+function ruleFix(s) {
+  const edge = c => !c || /[\s↵¦.,!?~…'"‘’“”()\r\n]/.test(c); // 낱말 통째로 같을 때만 ("시각"이 "시각적"을 바꾸지 않게)
+  let t = String(s); for (const p of st.sure || []) t = t.split(p.was).reduce((acc, x, i) => !i ? x : acc + (edge(acc.slice(-1)) && edge(x[0]) ? p.now : p.was) + x, '');
+  return E.unitFix(t);
 }
 function learnedText() {
   if (!st.learned.length) return '';

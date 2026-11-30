@@ -1916,13 +1916,17 @@ function runTiming(o) {
 /* ---------- 자막 교정 (브루 XML 그대로일 때): 맞춤법·띄어쓰기는 GPT, 줄 끝 온점·반점 지우기는 규칙. 자막 수·시간·구조는 그대로 ---------- */
 // 말끝(줄 끝·띄어쓰기 앞)의 온점·반점은 모두 지운다. 숫자 안(3.5, 1,000)과 말줄임(...)·물음표·느낌표는 둔다
 const capTrim = s => String(s).replace(/(?<![.\d])[.,。、](?![.\d])(?=["'”’」』)\]]*(\s|$))/g, '').replace(/[ \t]{2,}/g, ' ').replace(/\s+$/, '');
+// 숫자 바로 뒤 단위를 한글로 적은 것은 영어 단위로 ("1밀리미터가" → "1mm가"). 숫자 없이 쓴 낱말("밀리미터 단위")은 둔다
+const UNITS = [['나노미터', 'nm'], ['밀리미터', 'mm'], ['미리미터', 'mm'], ['센티미터', 'cm'], ['센치미터', 'cm'], ['킬로미터', 'km'], ['밀리그램', 'mg'], ['미리그램', 'mg'], ['킬로그램', 'kg'], ['밀리리터', 'ml'], ['미리리터', 'ml'], ['씨씨', 'cc'], ['퍼센트', '%'], ['프로', '%'], ['센치', 'cm'], ['센티', 'cm'], ['미리', 'mm'], ['그램', 'g'], ['리터', 'L']];
+// 긴 단위 낱말(3자 이상: 밀리미터·퍼센트 등)은 숫자가 없어도 바꾼다("밀리미터 단위로" → "mm 단위로"). 짧은 말(미리·프로·그램·센티)은 숫자 뒤일 때만 — "미리 예약", "프로 선수"는 단위가 아니다
+const unitFix = s => String(s).replace(new RegExp('(\\d)?(\\s?)(' + UNITS.map(u => u[0]).join('|') + ')', 'g'), (m, d, sp, w) => d ? d + UNITS.find(u => u[0] === w)[1] : w.length >= 3 ? sp + UNITS.find(u => u[0] === w)[1] : m);
 function capFixPrompt(cap, script) {
   return `너는 한국어 영상 자막 교정자다. 아래 자막 줄마다 맞춤법과 띄어쓰기만 고쳐라.
 - 말투·어휘·어순·내용은 바꾸지 마라. 입말 그대로 둔다(예: "근데", "되게", "~거든요", "막"). 더 좋은 표현으로 바꾸지 마라.
 - 줄을 합치거나 나누지 마라. 번호마다 한 줄이다.
 - 영어 약어를 한글 소리로 적은 것은 영어 대문자로 바꿔라(예: "에스엔에스" → "SNS", "엠알아이" → "MRI", "씨티" → "CT", "엘이디" → "LED", "유브이" → "UV", "피알피" → "PRP", "에스피에프" → "SPF"). 레이저·크림·필러처럼 우리말로 굳은 외래어와 써마지·울쎄라 같은 시술·제품 이름은 한글 그대로 둔다.
 - 의학 용어(질환명, 시술명, 성분·약 이름, 몸 부위)는 표준 표기로 정확하게 적어라. 받아쓰기가 잘못 들은 것이 분명하면 앞뒤 뜻에 맞는 정확한 용어로 고친다(예: "나이아신 아마이드" → "나이아신아마이드", "히알루론 산" → "히알루론산"처럼 성분 이름은 화장품·의약품 성분 표준 표기로). 확실하지 않으면 바꾸지 마라.
-- 사람 이름, 병원 이름, 숫자 값은 철자를 바꾸지 마라(띄어쓰기만 맞춘다. 예: "3만번" → "3만 번").
+- 사람 이름, 병원 이름, 숫자 값은 철자를 바꾸지 마라(띄어쓰기만 맞춘다. 예: "3만번" → "3만 번"). 숫자 뒤 단위(밀리미터→mm, 센티미터→cm, 킬로그램→kg, 씨씨→cc, 퍼센트→%)는 프로그램이 영어 단위로 바꾸니 신경 쓰지 마라.
 - 말끝의 온점(.)과 반점(,)은 프로그램이 모두 지우니 신경 쓰지 마라. 물음표·느낌표·따옴표는 그대로 둔다.
 - 고칠 것이 없는 줄은 적지 마라. 바꾼 줄만 적는다.
 ${script ? `
@@ -1942,7 +1946,7 @@ ${cap.clips.map((c, i) => `${i} | ${c.text}`).join('\n')}`;
 function capApplyFix(cap, ans) {
   // 영어 약어로 바꾼 줄도 받도록 알파벳은 우리말 이름으로 읽어 비교한다 (SNS → 에스엔에스)
   const ABC = '에이 비 씨 디 이 에프 지 에이치 아이 제이 케이 엘 엠 엔 오 피 큐 알 에스 티 유 브이 더블유 엑스 와이 지'.split(' ');
-  const texts = cap.clips.map(c => c.text), got = new Map(), changed = [], rejected = [], norm = s => String(s || '').replace(/[A-Za-z]/g, ch => ABC[ch.toUpperCase().charCodeAt(0) - 65]).replace(/[\s.,!?~"'“”‘’·…:;()\-]/g, '');
+  const texts = cap.clips.map(c => c.text), got = new Map(), changed = [], rejected = [], norm = s => unitFix(s || '').replace(/[A-Za-z]/g, ch => ABC[ch.toUpperCase().charCodeAt(0) - 65]).replace(/[\s.,!?~"'“”‘’·…:;()\-]/g, '');
   const bySc = new Set();
   for (const x of (ans && Array.isArray(ans.lines) ? ans.lines : [])) { const i = +x.i; if (Number.isInteger(i) && i >= 0 && i < texts.length && typeof x.t === 'string' && x.t.trim()) { got.set(i, x.t.replace(/\s+/g, ' ').trim()); if (x.s) bySc.add(i); } }
   texts.forEach((t, i) => {
@@ -1950,7 +1954,7 @@ function capApplyFix(cap, ans) {
     if (got.has(i)) { const a = norm(t), b = norm(v), L = a && b ? lcsAlign(a, b).len : 0, same = L / Math.max(a.length, b.length || 1);
       // 대본을 보고 바꾼 줄은 낱말 표기만 바꿨어야 한다: 대본 말이 들어가거나 한 말이 빠졌으면(더하거나 뺀 글자 6자 넘게) 받지 않는다
       if (same < 0.75 || (bySc.has(i) && (b.length - L > 6 || a.length - L > 6))) { rejected.push({ i, from: t, to: v }); v = t; } }
-    v = capTrim(v); if (v !== t) changed.push({ i, from: t, to: v, by: got.has(i) && !rejected.some(r => r.i === i) ? (capTrim(t) === v ? 'trim' : bySc.has(i) ? 'script' : 'gpt') : 'trim' }); texts[i] = v;
+    v = unitFix(capTrim(v)); if (v !== t) changed.push({ i, from: t, to: v, by: got.has(i) && !rejected.some(r => r.i === i) ? (unitFix(capTrim(t)) === v ? 'trim' : bySc.has(i) ? 'script' : 'gpt') : 'trim' }); texts[i] = v;
   });
   return { texts, changed, rejected };
 }
@@ -2026,7 +2030,7 @@ function relinkFonts(P, map) {
   }
   return { layers, skipped, count };
 }
-const Engine = { __pts: (S, n, W, H) => { const g = gfxOf(S, n); return g.layers.map(L => { const q = xyOf(L.pos); return gfxFwd(g, q[0], q[1], W, H); }); }, TICKS, relinkFonts, hubGpt, cutCompare, splitTwo,showGuide, ST, subtimeDiff, subtimeLearned, learnSubtimeFromProject, unzipEntry, cutTimes, runTiming, parseCaptionXml, parseVrew, energyEnvelope, estimateOffset, alignEojeol, ruleSegments, checkSegments, timeSegments, writeCaptionXml, srtOf, tcOf, analyzeChapterTpl, readTransStyle, buildChapters, Proj, analyzeMid, analyzeShorts, transcript, buildShort, layerTexts, baseName, sec, fbText, spokenLines, hookLen, analyzeTemplate, learnStyle, mergeStyles, buildFx, lcsAlign, analyzeExtractTpl, buildExtract, foreignMedia, guessTplFolder, cleanFolder, fixMediaPaths, buildHighlight, fxRules, fxRuleCheck, fxRuleApply, capTrim, capFixPrompt, capApplyFix, capXml, gptUrl, gptSetup, buildCut, CUT_STRENGTH, cutVoices, cutUnits, cutRules, cutKeep, cutBoundaries, docxText, readTranscript, layerX };
+const Engine = { __pts: (S, n, W, H) => { const g = gfxOf(S, n); return g.layers.map(L => { const q = xyOf(L.pos); return gfxFwd(g, q[0], q[1], W, H); }); }, TICKS, relinkFonts, hubGpt, cutCompare, splitTwo,showGuide, ST, subtimeDiff, subtimeLearned, learnSubtimeFromProject, unzipEntry, cutTimes, runTiming, parseCaptionXml, parseVrew, energyEnvelope, estimateOffset, alignEojeol, ruleSegments, checkSegments, timeSegments, writeCaptionXml, srtOf, tcOf, analyzeChapterTpl, readTransStyle, buildChapters, Proj, analyzeMid, analyzeShorts, transcript, buildShort, layerTexts, baseName, sec, fbText, spokenLines, hookLen, analyzeTemplate, learnStyle, mergeStyles, buildFx, lcsAlign, analyzeExtractTpl, buildExtract, foreignMedia, guessTplFolder, cleanFolder, fixMediaPaths, buildHighlight, fxRules, fxRuleCheck, fxRuleApply, capTrim, unitFix, capFixPrompt, capApplyFix, capXml, gptUrl, gptSetup, buildCut, CUT_STRENGTH, cutVoices, cutUnits, cutRules, cutKeep, cutBoundaries, docxText, readTranscript, layerX };
 if (typeof window !== 'undefined') window.Engine = Engine;
 
 /* ---------- GPT 기다림 표시 (모든 편집기 공통) ----------
