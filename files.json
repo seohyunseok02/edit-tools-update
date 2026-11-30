@@ -2,7 +2,7 @@
  {
   "path": "hub.html",
   "size": 93005,
-  "sha256": "fea51ab4716cb4d6e2808314ef796b3f788056c6f9305d4349e51ca4f127f3cf"
+  "sha256": "44faac01b849721f4ade74fe39d9f1dec6d6b9a8babfce953701be22d6f161ae"
  },
  {
   "path": "pages/cut.html",
@@ -56,8 +56,8 @@
  },
  {
   "path": "pages/stats.html",
-  "size": 224142,
-  "sha256": "13aa2c0737ef1856f36ad6fd3f2589229f2f95395de10bb324184d8ee7b336e3"
+  "size": 226211,
+  "sha256": "ef256c5eed1034d213bbf0c4115176bda169542f00e13eae895567a467502170"
  },
  {
   "path": "pages/subtime.html",
@@ -117,6 +117,6 @@
  {
   "path": "version.json",
   "size": 74,
-  "sha256": "7e4dfa38d0a21d1bf4482208dafc286d8c5d2daadde3e89d576b02556061738b"
+  "sha256": "f3e49139cd82887e10442f998a25a5406ad3af5549586dbb026f0d235044b64c"
  }
 ]

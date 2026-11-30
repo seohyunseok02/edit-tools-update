@@ -2126,7 +2126,13 @@ async function load() {
     for (const [key, name] of keys) {
       const r = await LA.load({ tool: 'fx', client: key }), projects = byProject(r.items);
       let chapters = 0; try { chapters = ((await LA.load({ tool: 'subtitle', client: key })).items || []).length; } catch {}
-      clients.push({ name, key, people: r.people || 1, projects, chapters });
+      // 이 업체에서 배운 작업 전체(컷편집·효과자막·소제목): 효과자막만 보이면 앞 단계에서 배운 작업이 빠져 보인다
+      const recs = items => { const m = new Map(); for (const it of items || []) { if (!it || !it.rec) continue; let p = m.get(it.rec); if (!p) m.set(it.rec, p = { at: it.at || 0, n: 0, s: null }); p.at = Math.min(p.at, it.at || p.at); if (it.kind === 'summary') p.s = it; else p.n++; } return [...m.values()]; };
+      const works = projects.map(p => ({ at: p.at, tool: '효과자막', project: p.project, what: p.gen != null ? `넣은 ${p.gen}개 중 그대로 ${p.kept}` : `고친 곳 ${p.n}` }));
+      try { for (const p of recs((await LA.load({ tool: 'cut', client: key })).items)) works.push({ at: p.at, tool: '컷편집', project: p.s && p.s.project || '', what: p.s ? `사람이 더 지움 ${p.s.removedSec || 0}초 · 되살림 ${p.s.restoredN || 0}곳` : `고친 곳 ${p.n}` }); } catch {}
+      try { for (const p of recs((await LA.load({ tool: 'subtitle', client: key })).items)) works.push({ at: p.at, tool: '소제목', project: p.s && p.s.project || '', what: p.s ? `소제목 ${p.s.titleChanged || 0}/${p.s.subs || 0}개 고침` : `고친 곳 ${p.n}` }); } catch {}
+      works.sort((a, b) => a.at - b.at);
+      clients.push({ name, key, people: r.people || 1, projects, chapters, works });
     }
     clients.sort((a, b) => (b.projects.length - a.projects.length) || ((b.projects.at(-1) || {}).at || 0) - ((a.projects.at(-1) || {}).at || 0));
     const common = [];
@@ -2173,7 +2179,7 @@ function render(clients, common, cfg, stages) {
   const box = $('clients'); box.textContent = '';
   for (const c of clients) {
     const ps = c.projects, max = Math.max(1, ...ps.map(p => (p.kept || 0) + p.changed + p.removed + p.added));
-    const head = el('h2', {}, el('span', { text: c.name }), el('small', { text: ps.length ? `배운 프로젝트 ${ps.length}개 · 마지막 ${day(ps.at(-1).at)}` + (c.chapters ? ` · 소제목 학습 ${c.chapters}건` : '') : '아직 배운 프로젝트가 없습니다. 이 업체로 만든 효과자막을 프리미어에서 고쳐 저장하면 쌓입니다.' }));
+    const head = el('h2', {}, el('span', { text: c.name }), el('small', { text: c.works.length ? `배운 작업 ${c.works.length}개(효과자막 ${ps.length}개) · 마지막 ${day(c.works.at(-1).at)}` + (c.chapters ? ` · 소제목 학습 ${c.chapters}건` : '') : '아직 배운 프로젝트가 없습니다. 이 업체로 만든 효과자막을 프리미어에서 고쳐 저장하면 쌓입니다.' }));
     const card = el('div', { style: 'display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--line);padding-top:12px' }, head);
     if (ps.length) {
       const rows = el('div', { class: 'rows', role: 'list' });
@@ -2195,6 +2201,10 @@ function render(clients, common, cfg, stages) {
       for (const p of ps) t.append(el('tr', {}, el('td', { text: day(p.at) }), el('td', { class: 'p', text: p.project || '—', title: p.project || '' }), el('td', { text: p.rule ? (RULE[p.rule] || p.rule).replace('규칙: ', '') : '—' }), ...[p.gen, p.kept, p.changed, p.removed, p.added].map(v => el('td', { text: v == null ? '—' : String(v) }))));
       card.append(el('details', {}, el('summary', { text: '숫자 표로 보기' }), el('div', { class: 'tbl' }, t)));
     }
+    if (c.works.length) { const by = t => c.works.filter(w => w.tool === t).length, t = el('table');
+      t.append(el('tr', {}, ...['배운 때', '단계', '프로젝트', '내용'].map(h => el('th', { text: h }))));
+      for (const w of c.works) t.append(el('tr', {}, el('td', { text: day(w.at) }), el('td', { text: w.tool }), el('td', { class: 'p', text: w.project || '—', title: w.project || '' }), el('td', { text: w.what })));
+      card.append(el('details', { open: '' }, el('summary', { text: `이 업체에서 배운 작업 전체 ${c.works.length}개 (컷편집 ${by('컷편집')} · 효과자막 ${by('효과자막')} · 소제목 ${by('소제목')}) · 처음 ${day(c.works[0].at)}` }), el('div', { class: 'tbl' }, t))); }
     box.append(card);
   }
   if (!clients.length) box.append(el('p', { class: 'note', text: '등록된 효과자막 업체가 없습니다.' }));
