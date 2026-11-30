@@ -1,8 +1,8 @@
 [
  {
   "path": "hub.html",
-  "size": 90853,
-  "sha256": "684ef66bf739a4f6d851b4351023a144d4132ee5a3361f3dcf99fe044d532aab"
+  "size": 90909,
+  "sha256": "bb0df02415ce00492f8d0da29337250e8f463d6855626433cf42fc1681ca225a"
  },
  {
   "path": "pages/cut.html",
@@ -61,8 +61,8 @@
  },
  {
   "path": "pages/subtime.html",
-  "size": 245522,
-  "sha256": "27388e0a94695e4ff1a5f7c753f6bd64c43fb46ade9e7d4d7169f46b496203ad"
+  "size": 246369,
+  "sha256": "6ca307d57ef3fbc54049563155deac4462cf98a183fb01424a7a802c06b100cb"
  },
  {
   "path": "pages/subtitle.html",
@@ -78,6 +78,11 @@
   "path": "pages/usage.html",
   "size": 206538,
   "sha256": "099517f77c710be8946d4c04f0408e3e6905d7763985c464e01b28ca942117df"
+ },
+ {
+  "path": "pages/vlog.html",
+  "size": 228723,
+  "sha256": "305842cec0021f7f5b1752fc2a2c0a39a03fcc8200cab66226f80916e6149969"
  },
  {
   "path": "thumb/jpg.epr",
@@ -112,6 +117,6 @@
  {
   "path": "version.json",
   "size": 73,
-  "sha256": "66c1601069a61e74b36b9f719fcb37f276124a0d7ec4c0c63fe5b4b87fbc692c"
+  "sha256": "a4d4b1cc19125e09995979f90aec70d736941203885d2752b9cfb38158588c72"
  }
 ]

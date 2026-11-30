@@ -2128,8 +2128,17 @@ function renderFiles() {
   const box = $('fileList'); box.textContent = '';
   for (const k in KIND) { const f = st.files[k]; box.append(el('div', { class: 'row' }, el('span', { text: (f ? '✅ ' : '⬜ ') + KIND[k][0] }), el('span', { class: 'note', text: f ? f.name : '아직 없음' }))); }
 }
+/* 넣는 순간 파일 내용을 복사해 둔다. 넣은 뒤 프리미어가 그 파일(프로젝트·mp3 등)을 다시 저장하거나 나스에서 바뀌면,
+   나중에 다시 읽을 때 "파일을 읽을 수 없습니다(NotReadableError)"로 멈췄다 */
+async function snapFile(f) {
+  try { return new File([await f.arrayBuffer()], f.name, { type: f.type, lastModified: f.lastModified }); }
+  catch (e) { throw new Error(`"${f.name}"을(를) 읽지 못했습니다. 다른 프로그램(프리미어 등)이 쓰고 있거나 위치가 바뀌었을 수 있습니다. 저장이 끝난 뒤 다시 넣어 주세요.`); }
+}
 async function addFiles(list) {
-  show('err1', ''); for (const f of list) for (const k in KIND) if (KIND[k][1].test(f.name)) { st.files[k] = f; if (k === 'xml' && f !== st.fixedFile) { st.fix = null; $('fixDetail').hidden = true; $('btnFixSave').hidden = true; $('fixManual').hidden = true; $('fixState').textContent = /교정|맞춤법/.test(f.name) ? '이름으로 보아 이미 교정한 XML 같습니다. 그대로 써도 됩니다.' : ''; } }
+  show('err1', ''); const snapped = [];
+  try { for (const f of list) snapped.push(f === st.fixedFile || !Object.values(KIND).some(k => k[1].test(f.name)) ? f : await snapFile(f)); }
+  catch (er) { show('err1', er.message); return; }
+  for (const f of snapped) for (const k in KIND) if (KIND[k][1].test(f.name)) { st.files[k] = f; if (k === 'xml' && f !== st.fixedFile) { st.fix = null; $('fixDetail').hidden = true; $('btnFixSave').hidden = true; $('fixManual').hidden = true; $('fixState').textContent = /교정|맞춤법/.test(f.name) ? '이름으로 보아 이미 교정한 XML 같습니다. 그대로 써도 됩니다.' : ''; } }
   renderFiles(); $('nameF').textContent = Object.keys(st.files).length + '/4 개 넣음'; $('fixBox').hidden = !st.files.xml; findScript();
   if (Object.keys(KIND).every(k => st.files[k])) await analyze();
 }
