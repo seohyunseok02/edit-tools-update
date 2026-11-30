@@ -1,8 +1,8 @@
 [
  {
   "path": "hub.html",
-  "size": 93005,
-  "sha256": "44faac01b849721f4ade74fe39d9f1dec6d6b9a8babfce953701be22d6f161ae"
+  "size": 93364,
+  "sha256": "d6dacd99703dc005c9606a975d2590681c6c45683255c10a65c22511c4ff54a5"
  },
  {
   "path": "pages/cut.html",
@@ -75,6 +75,11 @@
   "sha256": "fe55ce79096d60d270e99ef924b4a698df2f00423320adf19c67bfbdf7490d42"
  },
  {
+  "path": "pages/tower.html",
+  "size": 219924,
+  "sha256": "830f591e2ee78cd988477fa5469c547bb0319d67dfbe23113702ddbc005bc80e"
+ },
+ {
   "path": "pages/usage.html",
   "size": 213556,
   "sha256": "e39ba4f61eb19c47bb4a5280f5b18bd10817ce77e102c2b1a06ba7d5477392bb"
@@ -117,6 +122,6 @@
  {
   "path": "version.json",
   "size": 74,
-  "sha256": "f3e49139cd82887e10442f998a25a5406ad3af5549586dbb026f0d235044b64c"
+  "sha256": "09bdfd2c803ef8a43aded21f694126f36c0a94a6ace2a57a0f4e953da60fdd25"
  }
 ]
