@@ -1,13 +1,18 @@
 [
  {
   "path": "hub.html",
-  "size": 93364,
-  "sha256": "d6dacd99703dc005c9606a975d2590681c6c45683255c10a65c22511c4ff54a5"
+  "size": 95771,
+  "sha256": "2f5f054c581bd46be0a42fd15ba5e1adf32d21a032299ded57925a631aef085a"
  },
  {
   "path": "pages/cut.html",
   "size": 271498,
   "sha256": "715641fd0d30acfbb0600f06fda3960363db4381c13832341dcf76f813a84091"
+ },
+ {
+  "path": "pages/defense.html",
+  "size": 246733,
+  "sha256": "89a5ea28232365a08e244908ed3e2286320a342610568e510fc31347c4d8ace3"
  },
  {
   "path": "pages/extract.html",
@@ -122,6 +127,6 @@
  {
   "path": "version.json",
   "size": 74,
-  "sha256": "09bdfd2c803ef8a43aded21f694126f36c0a94a6ace2a57a0f4e953da60fdd25"
+  "sha256": "f4071d0745668f40cfef5dbf6c6bdcc56d3ed2aeac0b88bd3d2017447d5ea66c"
  }
 ]
