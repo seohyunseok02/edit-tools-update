@@ -623,7 +623,7 @@ function onFrameLoad(id) {
 }
 
 /* ================= 버전 · 업데이트 알림 · 학습 폴더 (예전 프로그램 틀에는 없을 수 있다) ================= */
-const VER_LABEL = 'ver.1201.121'; // 배포할 때 publish-update.js 가 "ver.월일.번호"로 채운다
+const VER_LABEL = 'ver.1201.123'; // 배포할 때 publish-update.js 가 "ver.월일.번호"로 채운다
 const ver = $('ver');
 if (window.appUpdate) {
   appUpdate.info().then(i => { ver.textContent = VER_LABEL.endsWith('.' + i.n) ? VER_LABEL : 'ver.' + i.n; }).catch(() => {});
@@ -733,7 +733,7 @@ function pwBox(el) {
 const pwOf = el => PW.has(el) ? PW.get(el) : el.value, pwClear = el => { if (PW.has(el)) PW.set(el, ''); el.value = ''; };
 pwBox($('lgPw')); pwBox($('lgPw2'));
 function showLogin(msg) {
-  const none = !active().length, off = none && !auth.shared && auth.dirSet, first = none && !off; // 폴더를 정했는데 안 열릴 때만 막는다(처음 설치는 그대로) $('login').hidden = false;
+  const none = !active().length, off = none && !auth.shared && auth.dirSet, first = none && !off; $('login').hidden = false; // 폴더를 정했는데 안 열릴 때만 막는다(처음 설치는 그대로)
   // 공유 폴더가 안 열려 계정을 못 읽었을 때 "관리자 계정 만들기"를 보이면 다른 사람이 새 관리자를 만들어 버린다 → 연결부터 하게 한다
   $('lgOff').hidden = !off && !(first && !auth.dirSet); $('lgRetry').hidden = !off; for (const id of ['lgNameBox', 'lgGo']) $(id).hidden = off; $('lgPw').parentElement.hidden = off;
   $('lgSub').textContent = off ? '공유 폴더(NAS)에 연결되지 않아 계정 목록을 읽지 못했습니다. NAS·네트워크를 확인하고 "다시 연결"을 누르세요. 공유 폴더를 아직 안 정했다면 "공유 폴더 정하기"로 NAS의 공유 학습 폴더를 고르세요.' : first ? '처음 쓰는 편집기입니다. 관리자 계정을 만드세요. 이 계정으로 다른 사람을 추가합니다.' + (auth.dirSet ? '' : ' 팀이 이미 쓰고 있다면 먼저 "공유 폴더 정하기"로 NAS의 공유 학습 폴더를 고르세요.') : '이름을 고르고 비밀번호를 넣으세요.';
