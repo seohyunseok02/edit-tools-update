@@ -60,7 +60,7 @@ ol{margin:0;padding-left:22px;display:flex;flex-direction:column;gap:4px;font-si
 <div class="wrap">
   <header><h1>🐶 강아지 풍선 막기</h1><p>오른쪽에서 강아지를 고르고 길 옆 빈 곳을 눌러 놓으세요. "라운드 시작"을 누르면 풍선이 길을 따라 날아옵니다. 끝까지 간 풍선만큼 하트가 줄어듭니다.</p></header>
   <div class="board">
-    <div class="hud"><div>❤ <span id="lives">20</span></div><div>🦴 간식 <span id="money">0</span></div><div>라운드 <span id="wave">0</span></div><div style="margin-left:auto" class="bar"><button id="btnSpeed" aria-pressed="false" title="누를 때마다 1→2→4→8→16배">⏩ 1배속</button><button class="pri" id="btnWave">라운드 시작</button></div></div>
+    <div class="hud"><div>❤ <span id="lives">20</span></div><div>🦴 간식 <span id="money">0</span></div><div>라운드 <span id="wave">0</span></div><div style="margin-left:auto" class="bar"><button id="btnNew">🔄 새 판</button><button id="btnSpeed" aria-pressed="false" title="누를 때마다 1→2→4→8→16배">⏩ 1배속</button><button class="pri" id="btnWave">라운드 시작</button></div></div>
     <canvas id="cv" width="800" height="500" aria-label="풍선 막기 판"></canvas>
     <div id="status" role="status">강아지를 고르고 길 옆에 놓으세요.</div>
   </div>
@@ -69,7 +69,7 @@ ol{margin:0;padding-left:22px;display:flex;flex-direction:column;gap:4px;font-si
     <section><h2>강아지 놓기</h2><div class="shop" id="shop"></div><p class="note">놓은 강아지를 누르면 강화하거나 돌려보낼(간식 70% 돌려받음) 수 있습니다. Esc로 고르기 취소.</p></section>
     <section id="selBox" hidden><h2 id="selName"></h2><p class="note" id="selInfo"></p><div class="bar"><button class="pri" id="btnUp">강화</button><button id="btnSell">돌려보내기</button></div></section>
     <section><h2>팀 순위 (버틴 라운드)</h2><div class="tabs"><button id="rkDay" aria-pressed="true">오늘</button><button id="rkMonth" aria-pressed="false">이번 달</button></div><ol id="rank"></ol><p class="note" id="rankNote"></p><p class="note">내 최고: <b id="best">0</b>라운드 (이 PC)</p></section>
-    <section><button id="btnSound" aria-pressed="true">🔊 소리 켜짐</button><button id="btnNew">새 판</button></section>
+    <section><button id="btnSound" aria-pressed="true">🔊 소리 켜짐</button></section>
   </aside>
 </div>
 <script>
@@ -2120,14 +2120,13 @@ const DOGS = {
   golden: { name: '공놀이 골든 리트리버', size: 1.5, cost: 520, range: 140, rate: 55, dmg: 2, desc: '공을 던져 주변 풍선을 한꺼번에 길 뒤쪽으로 돌려보냄(풍선마다 3번까지)', fetch: 120 },
   dane: { name: '왕 그레이트데인', size: 1.4, cost: 400, range: 160, rate: 55, dmg: 14, desc: '가장 큰 개. 가장 단단한 풍선을 세게 물어뜯음', heavy: true }
 };
-/* 사용자 레벨: 라운드를 막을 때마다 경험치. 레벨이 오르면 강아지가 하나씩 열린다(이 PC·사람마다 따로 저장) */
+/* 판 레벨: 라운드를 막을 때마다 경험치. 레벨이 오르면 강아지가 하나씩 열린다. 새 판이면 Lv.1부터 */
 const UNLOCK = { bark: 1, nap: 1, dachs: 2, tail: 3, beagle: 4, snack: 5, bone: 6, husky: 7, collie: 8, dane: 9, golden: 10, mong: 11 };
 const hasMong = () => S && S.dogs.some(d => DOGS[d.type].only);
 const ORDER = Object.keys(UNLOCK); // 상점 순서 = 열리는 순서
-const lvNeed = L => 50 * L * (L + 1); // L → L+1 에 필요한 누적 경험치 (2레벨 100, 3레벨 300, 4레벨 600 …)
+const lvNeed = L => 4 * L * (L + 1); // L → L+1 누적 경험치(8, 24, 48 …): 1라운드 뒤 Lv.2, 17라운드쯤 Lv.11(몽순이)
 const levelOf = v => { let L = 1; while (v >= lvNeed(L)) L++; return L; };
-const xpKey = () => 'defense-xp-' + (myName() || '나');
-let xp = store.get(xpKey(), 0);
+let xp = 0;
 const myLv = () => levelOf(xp), locked = t => UNLOCK[t] > myLv();
 const MAX_LV = 3, upCost = d => Math.round(DOGS[d.type].cost * 0.7 * d.lv);
 const stat = d => { const b = DOGS[d.type], k = d.lv - 1, f = d.buff || 1; return { range: b.range * (1 + 0.12 * k) * f, rate: Math.max(8, b.rate * (1 - 0.18 * k) / f), dmg: b.heavy ? b.dmg + 4 * k : b.dmg ? b.dmg + k : 0, slow: b.slow ? Math.max(0.25, b.slow - 0.1 * k) : 0, income: b.income ? b.income + 25 * k : 0,
@@ -2163,7 +2162,7 @@ const drawSound = () => { $('btnSound').textContent = soundOn ? '🔊 소리 켜
 /* ---------- 상태 ---------- */
 let S, pick = null, sel = null, hover = null, speed = 1, best = store.get('defense-best', 0);
 function newGame() {
-  S = { lives: 20, money: 320, wave: 0, dogs: [], bals: [], shots: [], fx: [], queue: [], spawnT: 0, running: false, over: false, t: 0, nextId: 1 };
+  xp = 0; S = { lives: 20, money: 320, wave: 0, dogs: [], bals: [], shots: [], fx: [], queue: [], spawnT: 0, running: false, over: false, t: 0, nextId: 1 };
   pick = null; sel = null; drawShop(); drawSel(); hud(); say('강아지를 고르고 길 옆에 놓으세요.');
 }
 function say(t, bad) { $('status').textContent = t; $('status').className = bad ? 'bad' : ''; }
@@ -2252,7 +2251,7 @@ function endWave() {
   S.running = false; let inc = 0; for (const d of S.dogs) inc += stat(d).income || 0;
   const bonus = 45 + S.wave * 3; S.money += bonus + inc;
   if (S.wave > best) { best = S.wave; store.set('defense-best', best); }
-  const gain = 10 + S.wave * 2, before = myLv(); xp += gain; store.set(xpKey(), xp);
+  const gain = 10 + S.wave * 2, before = myLv(); xp += gain;
   const up = myLv() > before, opened = ORDER.filter(t => UNLOCK[t] > before && UNLOCK[t] <= myLv()).map(t => DOGS[t].name);
   say(S.wave + '라운드 막았습니다! 보너스 간식 ' + bonus + (inc ? ' + 간식 강아지 ' + inc : '') + ' · 경험치 +' + gain + (up ? ' 🎉 Lv.' + myLv() + '!' + (opened.length ? ' ' + opened.join(', ') + ' 열림' : '') : ''));
   if (up) { [523, 659, 784, 1047].forEach((f, i) => setTimeout(() => beep(f, 0.18, 'triangle', 0.12), i * 110)); S.fx.push({ lvup: true, t: 0, x: W / 2, y: H / 2 }); drawShop(); }
