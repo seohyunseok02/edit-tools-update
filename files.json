@@ -2,7 +2,7 @@
  {
   "path": "hub.html",
   "size": 95754,
-  "sha256": "cbe6f243f4d46240df42feae0e5cf7f2a0d023b45254a816e5d30e58870ad9c1"
+  "sha256": "fd9d72d2fa9d1e14860d5d0b98a5565088e5aec42811d59bb6baebbea57a68eb"
  },
  {
   "path": "pages/cut.html",
@@ -56,8 +56,8 @@
  },
  {
   "path": "pages/spell.html",
-  "size": 254103,
-  "sha256": "4adc6e229ad7e40e39a0867c1b310c99851e76bd5ad15eb5adb928cea2432dd1"
+  "size": 267632,
+  "sha256": "14f40639f1eabcc9144c47f799861513686c4aade36ea8856ae37a573b8f46f2"
  },
  {
   "path": "pages/stats.html",
@@ -127,6 +127,6 @@
  {
   "path": "version.json",
   "size": 74,
-  "sha256": "be4339c5ffbc7771a2bd17af1c13c70dfc7471a88f6ead8a0242dff17479dc54"
+  "sha256": "8f791fbd9be13f25d0825883c8ac0de68beedefbe9e1a87473854ca2962a0282"
  }
 ]

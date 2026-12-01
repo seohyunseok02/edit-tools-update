@@ -82,6 +82,15 @@ details summary{cursor:pointer;color:var(--mute);font-size:13px}
     <div class="actions" id="seqRow" hidden><label>시퀀스 <select id="seqSel"></select></label><label><input type="checkbox" id="incOff"> 꺼 둔 클립·숨긴 레이어도 검사</label><span class="note" id="midInfo"></span></div>
     <details id="allBox" hidden><summary id="allSum">읽은 글자 전체 보기</summary><div class="all" id="allList"></div></details>
     <div class="note" id="learnNote" hidden></div>
+    <details id="fbBox"><summary>검수 지적 넣기 (팀장님·업체에서 받은 오탈자) — 넣으면 다음부터 같은 실수를 하지 않게 배웁니다</summary>
+      <div class="kv" style="margin-top:8px">
+        <div class="row"><label for="fbSrc" style="flex:0 0 auto">누가 준 지적</label><select id="fbSrc"><option value="lead">팀장님</option><option value="client">업체</option></select><span class="note">프로젝트를 넣어 두면 지적한 자리를 찾아 3번 목록에도 올립니다.</span></div>
+        <textarea id="fbIn" rows="5" placeholder="받은 지적을 그대로 붙여넣으세요. 시간코드가 없어도 됩니다.&#10;예) 00:00:38:06 안 넣느니만 못하죠&#10;예) 말자막 '요녀석'이 요 / 녀석으로 나뉘어 나와요"></textarea>
+        <div class="actions"><button class="pri" id="btnFb">지적 읽기</button><span class="note" id="fbState"></span></div>
+        <div id="fbList" style="display:flex;flex-direction:column;gap:6px"></div>
+        <div class="actions" id="fbSaveRow" hidden><button class="pri" id="btnFbSave">체크한 것 배우기</button><span class="note" id="fbSaveState"></span></div>
+      </div>
+    </details>
     <div class="msg" id="err1" hidden></div>
   </section>
 
@@ -120,6 +129,7 @@ details summary{cursor:pointer;color:var(--mute);font-size:13px}
     <h2><span class="n">3</span>고칠 곳 <small>체크한 것만 고칩니다. 고친 글은 직접 바꿔 쓸 수 있습니다.</small></h2>
     <div class="actions"><span id="listInfo" class="note">아직 검사하지 않았습니다.</span><button id="btnAllOn" hidden>모두 체크</button><button id="btnAllOff" hidden>모두 해제</button></div>
     <div id="fixes" style="display:flex;flex-direction:column;gap:8px"></div>
+    <div id="susBox" class="manual" hidden><h3>⚠ 영상을 들어 보고 확인할 줄 <small class="note" id="susInfo"></small></h3><p class="note">AI가 고칠 말을 정하지 못했지만 받아쓰기가 잘못 들었을 수 있는 줄입니다. 업체에 보내기 전에 이 자리만 들어 보세요.</p><div id="susList" class="all"></div></div>
   </section>
 
   <section id="s4" class="off">
@@ -2143,7 +2153,7 @@ if (typeof window !== 'undefined') window.Engine = Engine;
 <script>
 'use strict';
 const E = window.Engine, T = E.TICKS, $ = id => document.getElementById(id);
-const st = { M: null, mBytes: null, seqs: [], rows: [], uniq: [], fixes: [], ask: null, save: null, queue: [], got: 0 };
+const st = { M: null, mBytes: null, seqs: [], rows: [], uniq: [], fixes: [], sus: [], ask: null, save: null, queue: [], got: 0, fb: [] };
 const el = (tag, attrs, ...kids) => { const e = document.createElement(tag); for (const k in attrs || {}) { if (k === 'class') e.className = attrs[k]; else if (k === 'text') e.textContent = attrs[k]; else if (k.startsWith('on')) e[k] = attrs[k]; else e.setAttribute(k, attrs[k]); } for (const k of kids) if (k != null) e.append(k); return e; };
 const tc = s => { s = Math.max(0, s); const m = Math.floor(s / 60), r = s - m * 60; return m + ':' + (r < 10 ? '0' : '') + r.toFixed(1); };
 const show = (id, msg) => { const e = $(id); e.hidden = !msg; e.textContent = msg || ''; };
@@ -2185,7 +2195,7 @@ function readSeq() {
   rows.sort((a, b) => a.t - b.t || a.track - b.track || a.li - b.li);
   // 같은 문장이라도 색·줄 구간이 다르게 나뉘어 있으면 따로 본다
   const map = new Map(); for (const r of rows) { const key = r.parts.join(SEP); if (!map.has(key)) map.set(key, []); map.get(key).push(r); }
-  st.rows = rows; st.uniq = [...map.entries()].map(([shown, where]) => ({ text: where[0].text, shown, n: where[0].parts.length, where })); st.fixes = []; st.got = 0; st.queue = []; showQueue();
+  st.rows = rows; st.uniq = [...map.entries()].map(([shown, where]) => ({ text: where[0].text, shown, n: where[0].parts.length, where })); st.fixes = []; st.sus = []; st.got = 0; st.queue = []; showQueue();
   const fxN = rows.filter(r => r.kind !== '말자막').length;
   $('midInfo').textContent = `글자 ${rows.length}줄을 읽었습니다 (말자막 ${rows.length - fxN}줄, 효과자막 ${fxN}줄 · 겹치는 문장을 빼면 ${st.uniq.length}가지)`;
   const box = $('allList'); box.textContent = ''; for (const r of rows) box.append(el('div', {}, el('span', { class: 't', text: tc(r.t / T) }), el('span', { class: 't', text: r.kind.replace('효과자막', '효과') }), el('span', { text: toShow(r.text) })));
@@ -2246,7 +2256,89 @@ function applyFixes(j) {
   }
   st.fixes.sort((a, b) => a.u.where[0].t - b.u.where[0].t); st.got++; renderFixes();
 }
-/* 틀린 글자와 고친 글자를 표시한다 */
+/* 의심 줄 찾기: 고치기와 따로, 사람이 들어 봐야 할 줄을 넉넉히 뽑는다(업체에 오탈자가 나가지 않게). 말한 순서대로 이어 보여 줘야 받아쓰기 실수가 보인다 */
+function susPrompts() {
+  const idx = new Map(st.uniq.map((u, i) => [u, i])), lines = [], chunks = []; let last = -1, cur = [], len = 0;
+  for (const r of st.rows) { const i = st.uniq.findIndex(u => u.where.includes(r)); if (i < 0 || i === last) continue; last = i; lines.push(`${i} | ${tc(r.t / T)} | ${r.kind === '말자막' ? '말' : '효과'} | ${toShow(st.uniq[i].shown)}`); }
+  for (const l of lines) { if (len + l.length > 5000 && cur.length) { chunks.push(cur); cur = []; len = 0; } cur.push(l); len += l.length + 1; } if (cur.length) chunks.push(cur);
+  return chunks.map((ls, k) => `너는 방송 자막 최종 검수자다. 이 영상은 업체(병원)에 납품되므로 오탈자가 하나도 나가면 안 된다. 아래는 받아쓰기로 만든 말자막(말)과 화면 강조 자막(효과)을 시간 순서대로 늘어놓은 것이다. 맞춤법 검사는 이미 따로 한다.
+이번에는 사람이 영상을 다시 들어 봐야 할 의심스러운 줄을 모두 찾아라.
+- 받아쓰기가 잘못 들은 것 같은 말: 뜻이 안 통함, 앞뒤 말과 이어지지 않음, 소리가 비슷한 다른 낱말 (예: 앞 줄 "가느다란 거를 선택을 하면", 이 줄 "않느니만 못하죠" → "안 넣느니만 못하죠"일 수 있음)
+- 낱말이 빠졌거나 덧붙은 것 같은 줄, 같은 말이 두 번 들어간 줄
+- 의학 용어·성분·제품·시술·병원 이름이 이상하게 적힌 곳
+- 맞춤법·띄어쓰기가 애매한 곳
+- 자막이 어색한 자리에서 나뉜 곳: 줄 끝에 꾸미는 말만 남음 (예: "그것들보다 위에 요" 다음 줄 "녀석 안륜근이라는…" → "요 녀석"이 갈라짐)
+- 효과자막이 같은 때 말자막과 뜻이 다른 곳
+조금이라도 의심되면 넣어라. 놓치는 것보다 많이 넣는 것이 낫다. 다만 입말("~거든요", "막", "되게", "근데")과 말끝에 마침표가 없는 것은 의심하지 마라.${rulesText()}${learnedText()}
+
+아래 모양의 JSON만 답하라. 의심 줄이 없으면 {"sus":[]}.
+{"sus":[{"n":12,"why":"짧은 이유","guess":"고친다면 그 줄 전체(모르면 빈 문자열)"}]}
+
+줄 (번호 | 시각 | 말/효과 | 글자)${chunks.length > 1 ? ` — 전체 ${chunks.length}묶음 중 ${k + 1}번째` : ''}
+${ls.join('\n')}`);
+}
+function applySus(j) {
+  for (const x of (j && j.sus) || []) {
+    const u = st.uniq[+x.n]; if (!u) continue; const why = String(x.why || '의심').slice(0, 80), f = st.fixes.find(f => f.u === u);
+    if (f) { f.sus = why; continue; } // 이미 고칠 곳이면 의심 표시만 더한다
+    const g = String(x.guess || '').trim(), rf = g ? readFixed(ruleFix(g), u) : null;
+    if (rf && rf.fixed.trim() && rf.fixed !== u.text) st.fixes.push({ u, fixed: rf.fixed, segs: rf.segs, why, on: false, sus: why, note: '⚠ 의심 — 들어 보고 체크' });
+    else if (!st.sus.some(y => y.u === u)) st.sus.push({ u, why });
+  }
+  st.fixes.sort((a, b) => a.u.where[0].t - b.u.where[0].t); st.sus.sort((a, b) => a.u.where[0].t - b.u.where[0].t); st.got++; renderFixes();
+}
+async function askAi(p) { const md = mode(); if (md === 'gpt') return askGpt(p); if (md === 'claude') return st.ask(p); throw new Error('복사·붙여넣기 방식'); }
+
+/* ---------- 검수 지적 넣기: 팀장님·업체가 준 지적(형식 제각각)을 AI가 "틀린 말 → 고친 말"로 정리하고, 사람이 확인한 것만 팀 기록에 배운다 ---------- */
+function fbPrompt(notes) {
+  const lines = st.uniq.map((u, i) => `${i} | ${u.where.slice(0, 2).map(w => tc(w.t / T)).join(', ')} | ${toShow(u.shown)}`);
+  return `너는 영상 자막 검수 지적을 정리하는 사람이다. 아래 [지적]은 팀장님이나 업체가 "이 자막이 틀렸다"고 알려 준 메모다. 형식이 일정하지 않다: 시간코드(시:분:초:프레임)가 있을 수도 없을 수도 있고, "어디 부분" 정도만 적혀 있을 수도 있다. 한 지적이 여러 줄에 걸쳐 있을 수 있다. "/"는 자막 줄이 나뉘는 자리를 뜻할 때가 많다.
+지적마다 하나씩 정리하라.
+- was: 자막에 실제로 적힌 틀린 부분(낱말이나 짧은 말 덩이). 지적에 틀린 글자가 없으면 [자막]에서 찾아 적어라.
+- now: 맞게 고친 것.
+- k: "맞춤법"(어디에 나와도 늘 이렇게 고침: 됬다→됐다, 몇일→며칠) / "문맥"(이 문장에서만 맞음: 받아쓰기가 잘못 들은 말, 빠진 낱말) / "나누기"(글자는 맞는데 자막이 엉뚱한 자리에서 나뉨) / "기타"
+${st.uniq.length ? `- n: 지적이 가리키는 [자막] 번호. 시간코드는 최종 영상 기준이라 [자막] 시각과 다를 수 있으니 글자로 찾아라. 못 찾으면 -1.
+- fixed: n을 찾았으면 그 줄 전체를 고친 문장("↵" "¦" 표시는 그대로 둔다). "나누기"면 빈 문자열.` : ''}
+아래 모양의 JSON만 답하라. {"items":[{"n":3,"was":"않느니만","now":"안 넣느니만","k":"문맥","fixed":"안 넣느니만 못하죠"}]}
+
+[지적]
+${notes}${st.uniq.length ? '\n\n[자막] 번호 | 시각 | 글자\n' + lines.join('\n') : ''}`;
+}
+$('btnFb').onclick = async () => {
+  const notes = $('fbIn').value.trim(); if (!notes) { $('fbState').textContent = '받은 지적을 붙여넣어 주세요.'; return; }
+  const p = fbPrompt(notes); st.fb = []; drawFb();
+  if (mode() === 'manual') { if (!st.M) { $('fbState').textContent = '복사·붙여넣기 방식은 프로젝트를 먼저 넣어야 합니다(2번 칸에서 AI를 GPT 연결로 바꾸면 바로 됩니다).'; return; } st.queue = [{ prompt: p, kind: 'fb', k: 0, total: 1 }]; showQueue(); $('fbState').textContent = '2번 칸에서 요청문을 복사해 AI 답을 붙여넣으세요.'; return; }
+  $('btnFb').disabled = true; $('fbState').textContent = '지적을 읽는 중…';
+  try { applyFb(await askAi(p)); } catch (e) { $('fbState').textContent = '읽지 못했습니다: ' + (e.message || e); }
+  $('btnFb').disabled = false;
+};
+function applyFb(j) {
+  st.fb = ((j && j.items) || []).map(x => ({ n: Number.isInteger(+x.n) ? +x.n : -1, was: String(x.was || '').trim(), now: String(x.now || '').trim(), k: String(x.k || '기타'), fixed: String(x.fixed || '') }))
+    .filter(x => x.k === '나누기' || (x.was && x.now && x.was !== x.now)).map(x => Object.assign(x, { on: x.k !== '나누기', always: x.k === '맞춤법' }));
+  $('fbState').textContent = st.fb.length ? `지적 ${st.fb.length}개를 읽었습니다. 맞는지 보고 "체크한 것 배우기"를 누르세요.` : '지적에서 고칠 말을 찾지 못했습니다. 틀린 말과 맞는 말이 보이게 적어 주세요.'; drawFb();
+}
+function drawFb() {
+  const box = $('fbList'); box.textContent = ''; $('fbSaveRow').hidden = !st.fb.length; $('fbSaveState').textContent = '';
+  st.fb.forEach((x, i) => {
+    const u = st.uniq[x.n], cb = el('input', { type: 'checkbox', id: 'fb-' + i }), al = el('input', { type: 'checkbox', id: 'fba-' + i }); cb.checked = x.on; al.checked = x.always; cb.onchange = () => { x.on = cb.checked; }; al.onchange = () => { x.always = al.checked; };
+    if (x.k === '나누기') cb.disabled = al.disabled = true;
+    box.append(el('div', { class: 'fix' }, cb, el('div', {},
+      el('div', { class: 'meta' }, el('span', { class: 'tag', text: x.k }), el('span', { text: u ? tc(u.where[0].t / T) + ' ' + toShow(u.text).slice(0, 40) : (st.uniq.length ? '자막에서 자리를 찾지 못함 — 낱말만 배움' : '') })),
+      x.k === '나누기' ? el('div', { class: 'note', text: '자막 나누기 문제입니다. 글자 고침으로 배우지 않습니다(자막 타이밍의 나누기 규칙에서 고칩니다). ' + x.was + ' → ' + x.now })
+        : el('div', { class: 'now' }, el('del', { text: x.was }), el('span', { class: 'arrow', text: '→' }), el('ins', { text: x.now })),
+      x.k === '나누기' ? null : el('label', { class: 'note' }, al, ' 어디에 나와도 늘 이렇게 고치기 (끄면 비슷한 문맥일 때만 AI가 참고)'))));
+  });
+}
+$('btnFbSave').onclick = async () => {
+  const pick = st.fb.filter(x => x.on && x.k !== '나누기'), src = $('fbSrc').value; if (!pick.length) { $('fbSaveState').textContent = '체크한 지적이 없습니다.'; return; }
+  const at = Date.now(), items = pick.map(x => ({ kind: 'pair', was: x.was, now: x.now, at, fb: src, always: !!x.always, ctx: x.fixed && st.uniq[x.n] ? toShow(x.fixed) : '' }));
+  let added = 0; for (const x of pick) { const u = st.uniq[x.n]; if (!u || !x.fixed) continue; const rf = readFixed(x.fixed, u); if (!rf.fixed.trim() || rf.fixed === u.text || st.fixes.some(f => f.u === u)) continue; st.fixes.push({ u, fixed: rf.fixed, segs: rf.segs, why: '검수 지적', on: true, note: src === 'client' ? '업체 지적' : '팀장님 지적' }); added++; }
+  if (added) { st.fixes.sort((a, b) => a.u.where[0].t - b.u.where[0].t); st.got = st.got || 1; renderFixes(); }
+  const LA = learnApi(); let saved = false;
+  if (LA) { try { await LA.put({ tool: 'spell', client: '공통', rec: 'fb' + at.toString(36), items }); saved = true; } catch (e) {} }
+  st.fbLocal = (st.fbLocal || []).concat(items); await loadLearned();
+  $('fbSaveState').textContent = (saved ? `${items.length}개를 팀 기록에 배웠습니다. 다음 검사부터 모든 PC가 씁니다.` : `${items.length}개를 이번 검사에만 씁니다(프로그램 안에서 열어야 팀 기록에 남습니다).`) + (added ? ` 3번 목록에 ${added}곳을 올렸습니다.` : '');
+};
 function diffNodes(a, b) {
   const al = E.lcsAlign(a, b), keepB = new Set(); for (let i = 0; i < a.length; i++) if (al.to[i] >= 0) keepB.add(al.to[i]);
   const was = el('span', {}), now = el('span', {}); let buf = '', mode = null;
@@ -2264,10 +2356,12 @@ function renderFixes() {
     const d = diffNodes(f.u.text, f.fixed), w = f.u.where, inp = el('input', { type: 'text', id: 'fi-' + i }); inp.value = toShow(f.segs ? f.segs.join(SEP) : f.fixed); inp.onchange = () => { const rf = readFixed(inp.value, f.u); f.fixed = rf.fixed; f.segs = rf.segs; renderFixes(); };
     const kinds = [...new Set(w.map(x => x.kind))].join(', ');
     box.append(el('div', { class: 'fix' + (f.on ? '' : ' offx') }, cb, el('div', {},
-      el('div', { class: 'meta' }, el('span', { text: w.slice(0, 3).map(x => tc(x.t / T)).join(', ') + (w.length > 3 ? ` 외 ${w.length - 3}곳` : '') }), el('span', { class: 'tag', text: kinds }), f.why ? el('span', { text: f.why }) : null, f.risky ? el('span', { class: 'tag', text: '많이 바뀜 — 확인 필요' }) : f.note ? el('span', { class: 'tag', text: f.note }) : null),
+      el('div', { class: 'meta' }, el('span', { text: w.slice(0, 3).map(x => tc(x.t / T)).join(', ') + (w.length > 3 ? ` 외 ${w.length - 3}곳` : '') }), el('span', { class: 'tag', text: kinds }), f.why ? el('span', { text: f.why }) : null, f.risky ? el('span', { class: 'tag', text: '많이 바뀜 — 확인 필요' }) : f.note ? el('span', { class: 'tag', text: f.note }) : null, f.sus && !f.note ? el('span', { class: 'tag', text: '⚠ 의심: ' + f.sus }) : null),
       el('div', { class: 'was' }, d.was), el('div', { class: 'now' }, el('span', { class: 'arrow', text: '→' }), el('span', {}, d.now)), el('div', { class: 'now' }, el('span', { class: 'note', text: '고쳐 쓰기' }), inp))));
   });
-  $('btnBuild').disabled = !on.length; $('btnReport').disabled = !st.fixes.length;
+  $('btnBuild').disabled = !on.length; $('btnReport').disabled = !st.fixes.length && !st.sus.length;
+  $('susBox').hidden = !st.sus.length; $('susInfo').textContent = st.sus.length ? st.sus.length + '줄' : ''; const sl = $('susList'); sl.textContent = '';
+  for (const x of st.sus) sl.append(el('div', {}, el('span', { class: 't', text: x.u.where.slice(0, 2).map(w => tc(w.t / T)).join(', ') }), el('span', { class: 't', text: x.u.where[0].kind.replace('효과자막', '효과') }), el('span', { text: toShow(x.u.text) + '  — ' + x.why })));
 }
 $('btnAllOn').onclick = () => { st.fixes.forEach(f => { f.on = true; }); renderFixes(); };
 $('btnAllOff').onclick = () => { st.fixes.forEach(f => { f.on = false; }); renderFixes(); };
@@ -2312,20 +2406,20 @@ async function askGpt(prompt) {
 }
 function showQueue() {
   const q = st.queue[0], box = $('manual'); box.hidden = !q; if (!q) return;
-  $('manualFor').textContent = `AI에게 물어보기 — 맞춤법 검사 ${q.k + 1}/${q.total}`; $('manualOut').value = q.prompt; $('manualIn').value = ''; $('copyState').textContent = `(${q.prompt.length.toLocaleString()}자)`;
+  $('manualFor').textContent = q.kind === 'fb' ? 'AI에게 물어보기 — 검수 지적 읽기' : `AI에게 물어보기 — ${q.kind === 'sus' ? '의심 줄 찾기' : '맞춤법 검사'} ${q.k + 1}/${q.total}`; $('manualOut').value = q.prompt; $('manualIn').value = ''; $('copyState').textContent = `(${q.prompt.length.toLocaleString()}자)`;
   $('queueState').textContent = st.queue.length > 1 ? `문장이 많아 ${q.total}번에 나눠 묻습니다. 이 답을 적용하면 다음 요청문이 나옵니다 (남은 요청 ${st.queue.length - 1}개)` : '';
   box.scrollIntoView({ block: 'center', behavior: 'smooth' });
 }
 $('btnFind').onclick = async () => {
-  show('err2', ''); $('btnFind').disabled = true; st.fixes = []; st.got = 0; unitFixes(); renderFixes(); const ps = prompts(), md = mode();
+  show('err2', ''); $('btnFind').disabled = true; st.fixes = []; st.sus = []; st.got = 0; unitFixes(); renderFixes(); const ps = prompts().map(p => ({ p, kind: 'fix' })).concat(susPrompts().map(p => ({ p, kind: 'sus' }))), md = mode();
   try {
-    if (md === 'manual') { st.queue = ps.map((prompt, k) => ({ prompt, k, total: ps.length })); showQueue(); }
-    else for (let k = 0; k < ps.length; k++) { $('findState').textContent = `${md === 'gpt' ? 'GPT' : 'Claude'}가 검사하는 중… ${k + 1}/${ps.length}`; applyFixes(md === 'gpt' ? await askGpt(ps[k]) : await st.ask(ps[k])); }
+    if (md === 'manual') { st.queue = ps.map((x, k) => ({ prompt: x.p, kind: x.kind, k, total: ps.length })); showQueue(); }
+    else for (let k = 0; k < ps.length; k++) { $('findState').textContent = `${md === 'gpt' ? 'GPT' : 'Claude'}가 ${ps[k].kind === 'sus' ? '의심 줄을 찾는' : '검사하는'} 중… ${k + 1}/${ps.length}`; const j = await askAi(ps[k].p); if (ps[k].kind === 'sus') applySus(j); else applyFixes(j); }
   } catch (er) { show('err2', '검사하지 못했습니다: ' + (er.message || er.code || er) + (st.got ? `\n여기까지 받은 ${st.got}묶음의 결과는 아래에 남아 있습니다.` : '')); }
   $('findState').textContent = ''; $('btnFind').disabled = false;
 };
 $('btnCopy').onclick = async () => { const q = st.queue[0]; if (!q) return; try { await navigator.clipboard.writeText(q.prompt); $('copyState').textContent = '복사했습니다. ChatGPT에 붙여넣으세요.'; } catch { const d = $('manualOut').closest('details'); d.open = true; $('manualOut').focus(); $('manualOut').select(); $('copyState').textContent = '자동 복사가 막혀 있습니다. 아래 칸이 전체 선택됐으니 Ctrl+C로 복사하세요.'; } };
-$('btnPaste').onclick = () => { show('err2', ''); if (!st.queue[0]) return; try { const raw = $('manualIn').value, a = raw.indexOf('{'), b = raw.lastIndexOf('}'); if (a < 0 || b <= a) throw new Error('{ } 로 된 답이 보이지 않습니다'); const j = (s => { try { return JSON.parse(s); } catch (e1) { return JSON.parse(s.split('“').join('"').split('”').join('"')); } })(raw.slice(a, b + 1)); if (!Array.isArray(j.fixes)) throw new Error('맞춤법 검사에 대한 답이 아닙니다'); st.queue.shift(); applyFixes(j); showQueue(); } catch (er) { show('err2', '붙여넣은 답을 읽지 못했습니다. ' + er.message + '\nAI의 답 전체를 처음부터 끝까지 복사해 다시 붙여넣어 주세요.'); } };
+$('btnPaste').onclick = () => { show('err2', ''); if (!st.queue[0]) return; try { const raw = $('manualIn').value, a = raw.indexOf('{'), b = raw.lastIndexOf('}'); if (a < 0 || b <= a) throw new Error('{ } 로 된 답이 보이지 않습니다'); const j = (s => { try { return JSON.parse(s); } catch (e1) { return JSON.parse(s.split('“').join('"').split('”').join('"')); } })(raw.slice(a, b + 1)); const q = st.queue[0]; if (q.kind === 'sus' ? !Array.isArray(j.sus) : q.kind === 'fb' ? !Array.isArray(j.items) : !Array.isArray(j.fixes)) throw new Error('이 요청에 대한 답이 아닙니다'); st.queue.shift(); if (q.kind === 'sus') applySus(j); else if (q.kind === 'fb') applyFb(j); else applyFixes(j); showQueue(); } catch (er) { show('err2', '붙여넣은 답을 읽지 못했습니다. ' + er.message + '\nAI의 답 전체를 처음부터 끝까지 복사해 다시 붙여넣어 주세요.'); } };
 
 /* ---------- 4. 고친 프로젝트 ---------- */
 /* 고친 문장을 원래의 색 구간 경계에 맞춰 다시 나눈다 (구간마다 색이 다르므로 경계를 지켜야 디자인이 유지된다) */
@@ -2368,7 +2462,7 @@ $('btnBuild').onclick = async () => {
   $('btnBuild').disabled = !st.fixes.some(f => f.on);
 };
 $('btnReport').onclick = async () => {
-  const text = st.fixes.map(f => `${f.u.where.map(x => tc(x.t / T)).slice(0, 3).join(', ')}  [${[...new Set(f.u.where.map(x => x.kind))].join(', ')}]\n  ${toShow(f.u.text)}\n→ ${toShow(f.fixed)}${f.why ? '  (' + f.why + ')' : ''}`).join('\n\n');
+  const text = [...st.fixes, ...st.sus.map(x => ({ u: x.u, fixed: x.u.text, why: '⚠ 들어 보고 확인: ' + x.why }))].map(f => `${f.u.where.map(x => tc(x.t / T)).slice(0, 3).join(', ')}  [${[...new Set(f.u.where.map(x => x.kind))].join(', ')}]\n  ${toShow(f.u.text)}\n→ ${toShow(f.fixed)}${f.why ? '  (' + f.why + ')' : ''}`).join('\n\n');
   try { await navigator.clipboard.writeText(text); $('buildState').textContent = '목록을 복사했습니다.'; } catch { $('log').textContent = text; $('buildState').textContent = '자동 복사가 막혀 있어 아래에 목록을 띄웠습니다.'; }
 };
 
@@ -2416,15 +2510,18 @@ async function learnFromEdits() {
   return n;
 }
 async function loadLearned(fresh) {
-  const LA = learnApi(), box = $('learnNote'); st.learned = []; if (!LA) return;
+  const LA = learnApi(), box = $('learnNote'); st.learned = []; st.fbRules = []; if (!LA && !(st.fbLocal || []).length) return;
   try {
-    const r = await LA.load({ tool: 'spell', client: '공통' }), cnt = new Map(), hours = new Map();
-    for (const x of r.items || []) { if (x.kind !== 'pair' || typeof x.was !== 'string' || typeof x.now !== 'string' || !spellPairOk(x.was, x.now)) continue; /* 예전에 잘못 배운 짝은 쓰지 않는다(기록은 그대로) */ const k = x.was + '\u0000' + x.now; cnt.set(k, (cnt.get(k) || 0) + 1); if (!hours.has(k)) hours.set(k, new Set()); hours.get(k).add(Math.floor((x.at || 0) / 3600000)); }
+    const r = LA ? await LA.load({ tool: 'spell', client: '공통' }) : { items: [], people: 1, shared: false }, cnt = new Map(), hours = new Map(), fbs = new Map();
+    for (const x of (r.items || []).concat(st.fbLocal || [])) { if (x.kind === 'pair' && x.fb && typeof x.was === 'string' && typeof x.now === 'string' && x.was.trim() && x.was !== x.now) { fbs.set(x.was + '\u0000' + x.now, x); continue; } // 검수 지적은 사람이 확인한 것이라 그대로 쓴다
+      if (x.kind !== 'pair' || typeof x.was !== 'string' || typeof x.now !== 'string' || !spellPairOk(x.was, x.now)) continue; /* 예전에 잘못 배운 짝은 쓰지 않는다(기록은 그대로) */ const k = x.was + '\u0000' + x.now; cnt.set(k, (cnt.get(k) || 0) + 1); if (!hours.has(k)) hours.set(k, new Set()); hours.get(k).add(Math.floor((x.at || 0) / 3600000)); }
     // shortcut: 같은 프로젝트를 두 번 저장한 기록을 1시간 단위로 묶어 한 번으로 센다. 기록에 프로젝트 이름이 생기면 그것으로 센다
     const wasOf = new Map(); for (const [k, h] of hours) { const [was, now] = k.split('\u0000'); if (h.size >= 2 && was.length >= 2) wasOf.set(was, wasOf.has(was) && wasOf.get(was) !== now ? null : now); }
+    for (const x of fbs.values()) if (x.always) wasOf.set(x.was, x.now); // "늘 이렇게 고치기" 지적은 AI 없이 바로 고친다(다른 기록보다 앞선다)
     st.sure = [...wasOf].filter(([, now]) => now).map(([was, now]) => ({ was, now })); // 같은 낱말을 서로 다르게 고친 기록이 있으면 GPT에 맡긴다
+    st.fbRules = [...fbs.values()].sort((a, b) => (b.fb === 'client') - (a.fb === 'client') || (b.at || 0) - (a.at || 0)).slice(0, 120);
     st.learned = [...cnt.entries()].sort((a, b) => b[1] - a[1]).slice(0, 80).map(([k, n]) => { const [was, now] = k.split('\u0000'); return { was, now, n }; });
-    box.hidden = false; box.textContent = (fresh ? `프리미어에서 고친 내용을 새로 ${fresh}건 배웠습니다. ` : '') + (st.learned.length ? `편집자들이 직접 고친 낱말 ${st.learned.length}가지(${r.people}명)를 검사 요청문에 넣습니다.` : '아직 편집자가 고친 기록이 없습니다. 고친 프로젝트를 프리미어에서 다시 고쳐 저장하면 다음부터 배웁니다.') + (r.shared ? '' : ' (공유 학습 폴더가 연결되지 않아 이 PC의 기록만 씁니다)');
+    box.hidden = false; box.textContent = (fresh ? `프리미어에서 고친 내용을 새로 ${fresh}건 배웠습니다. ` : '') + (st.fbRules.length ? `검수 지적 ${st.fbRules.length}개, ` : '') + (st.learned.length ? `편집자들이 직접 고친 낱말 ${st.learned.length}가지(${r.people}명)를 검사 요청문에 넣습니다.` : '아직 편집자가 고친 기록이 없습니다. 고친 프로젝트를 프리미어에서 다시 고쳐 저장하면 다음부터 배웁니다.') + (r.shared ? '' : ' (공유 학습 폴더가 연결되지 않아 이 PC의 기록만 씁니다)');
   } catch (e) { box.hidden = true; }
 }
 /* 업체 표기 규칙: 파일 이름 첫 조각("바이탈성형외과_261112_…")이 업체. 업체를 못 찾거나 칸이 비어 있어도 검사는 그대로 된다 */
@@ -2448,8 +2545,9 @@ function ruleFix(s) {
   return E.unitFix(t);
 }
 function learnedText() {
-  if (!st.learned.length) return '';
-  return '\n- 이 팀의 편집자들이 직접 고친 예다. 같은 낱말이 나오면 똑같이 고쳐라. 위 규칙과 부딪치면 편집자의 선택을 따른다 (고치기 전 → 고친 뒤):\n' + st.learned.map(x => `  · ${x.was ? '"' + x.was + '"' : '(없음)'} → ${x.now ? '"' + x.now + '"' : '(지움)'}`).join('\n');
+  const fb = (st.fbRules || []).length ? '\n- 팀장님·업체가 실제로 지적한 오탈자다. 같은 실수(같은 낱말, 비슷한 문맥)가 보이면 반드시 고쳐라. 업체 지적은 절대 다시 나가면 안 된다:\n' + st.fbRules.map(x => `  · "${x.was}" → "${x.now}"${x.ctx ? ' (예: ' + x.ctx + ')' : ''}${x.fb === 'client' ? ' [업체 지적]' : ''}`).join('\n') : '';
+  if (!st.learned.length) return fb;
+  return fb + '\n- 이 팀의 편집자들이 직접 고친 예다. 같은 낱말이 나오면 똑같이 고쳐라. 위 규칙과 부딪치면 편집자의 선택을 따른다 (고치기 전 → 고친 뒤):\n' + st.learned.map(x => `  · ${x.was ? '"' + x.was + '"' : '(없음)'} → ${x.now ? '"' + x.now + '"' : '(지움)'}`).join('\n');
 }
 /* ---------- 진행 안내 (차례대로 하도록) ---------- */
 function guideSteps() {
