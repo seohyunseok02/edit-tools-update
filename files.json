@@ -1,8 +1,8 @@
 [
  {
   "path": "hub.html",
-  "size": 95771,
-  "sha256": "dd7e2eb893f6786ec07224dc1011c5a8bafa0a226a1cb5d774de8a94e8a4e404"
+  "size": 95754,
+  "sha256": "cbe6f243f4d46240df42feae0e5cf7f2a0d023b45254a816e5d30e58870ad9c1"
  },
  {
   "path": "pages/cut.html",
@@ -127,6 +127,6 @@
  {
   "path": "version.json",
   "size": 74,
-  "sha256": "4724d7833c82597dfa86d50ee66f6974342a9b4590fee32ebd13be4fe9c2fcda"
+  "sha256": "be4339c5ffbc7771a2bd17af1c13c70dfc7471a88f6ead8a0242dff17479dc54"
  }
 ]

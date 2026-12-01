@@ -197,7 +197,7 @@ nav button[hidden]{display:none}
 <dialog id="workDlg" aria-labelledby="workTitle">
   <div class="hd"><h3 id="workTitle">작업 (영상 폴더)</h3><button class="x" type="button" data-close aria-label="닫기">×</button></div>
   <div class="bd">
-    <p class="note">영상 하나의 폴더(예: <code>F:\서현석\01_project\서울나온피부과\261103\2순위</code>)를 고르면, 그 안의 <code>02_project</code>·<code>03_mp3</code>·<code>04_자막</code> 파일을 찾아 각 편집기 위쪽에서 바로 넣을 수 있게 합니다. 파일은 읽기만 하고 바꾸지 않습니다.</p>
+    <p class="note">영상 하나의 폴더(예: <code>F:\프로젝트\업체이름\261103\2순위</code>)를 고르면, 그 안의 <code>02_project</code>·<code>03_mp3</code>·<code>04_자막</code> 파일을 찾아 각 편집기 위쪽에서 바로 넣을 수 있게 합니다. 파일은 읽기만 하고 바꾸지 않습니다.</p>
     <div class="row"><button class="btn pri" type="button" id="wPick">영상 폴더 고르기</button><button class="btn" type="button" id="wReload">다시 읽기</button><button class="btn" type="button" id="wClear">작업 닫기</button></div>
     <p class="note" id="wState"></p>
     <ul class="steps" id="wSteps"></ul>
@@ -623,7 +623,7 @@ function onFrameLoad(id) {
 }
 
 /* ================= 버전 · 업데이트 알림 · 학습 폴더 (예전 프로그램 틀에는 없을 수 있다) ================= */
-const VER_LABEL = 'ver.1201.127'; // 배포할 때 publish-update.js 가 "ver.월일.번호"로 채운다
+const VER_LABEL = 'ver.1201.128'; // 배포할 때 publish-update.js 가 "ver.월일.번호"로 채운다
 const ver = $('ver');
 if (window.appUpdate) {
   appUpdate.info().then(i => { ver.textContent = VER_LABEL.endsWith('.' + i.n) ? VER_LABEL : 'ver.' + i.n; }).catch(() => {});
