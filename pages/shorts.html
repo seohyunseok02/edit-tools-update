@@ -101,6 +101,9 @@ details summary{cursor:pointer;color:var(--mute);font-size:13px}
     </div>
     <input type="file" id="fileM" accept=".prproj" hidden><input type="file" id="fileS" accept=".prproj" hidden>
     <div class="note" id="learnNote" hidden></div>
+    <label class="note" style="display:block;margin-top:10px"><input type="checkbox" id="hasPlan"> 기획안(촬영 구성안)이 있나요? <span>— 기획안에 정해 둔 쇼츠 구성이 있으면 그 내용에 맞는 구간을 먼저 뽑습니다.</span></label>
+    <div class="drop" id="dropPlan" tabindex="0" role="button" hidden style="margin-top:8px"><b>기획안</b><span id="namePlan">.docx 또는 .txt</span></div>
+    <input type="file" id="fileGihoek" accept=".docx,.txt" hidden>
     <div class="msg" id="err1" hidden></div>
   </section>
 
@@ -2260,6 +2263,26 @@ function scriptText(t0, t1) {
   for (const f of tr.inserts) if (f.t1 > t0 && f.t0 < t1) lines.push([f.t0 + 0.002, `${f.t0}-${f.t1} | [삽입 이미지 #${f.id}] ${f.name}`]);
   return lines.sort((a, b) => a[0] - b[0]).map(x => x[1]).join('\n');
 }
+/* ---------- 기획안 (선택): 정해 둔 쇼츠 구성대로 구간을 뽑게 한다 ---------- */
+(() => { const d = $('dropPlan'), f = $('fileGihoek'), N0 = $('namePlan').textContent;
+  const load = async file => { try { const b = new Uint8Array(await file.arrayBuffer()); st.plan = /\.docx$/i.test(file.name) ? await E.docxText(b) : new TextDecoder().decode(b).trim(); $('namePlan').textContent = `${file.name} (${st.plan.length.toLocaleString()}자)`; d.classList.add('ok'); } catch (er) { st.plan = ''; $('namePlan').textContent = '기획안을 읽지 못했습니다: ' + er.message; d.classList.remove('ok'); } };
+  $('hasPlan').onchange = () => { d.hidden = !$('hasPlan').checked; if (!$('hasPlan').checked) { st.plan = ''; $('namePlan').textContent = N0; d.classList.remove('ok'); } };
+  d.onclick = () => f.click(); d.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); f.click(); } };
+  f.onchange = e => { const x = e.target.files[0]; e.target.value = ''; if (x) load(x); };
+  d.ondragover = e => { e.preventDefault(); d.classList.add('over'); }; d.ondragleave = () => d.classList.remove('over');
+  d.ondrop = e => { e.preventDefault(); d.classList.remove('over'); const x = e.dataTransfer.files[0]; if (x) load(x); };
+})();
+const planShorts = () => !st.plan ? '' : `
+[기획안]은 촬영 전에 만든 구성안이다(업체마다 형식이 다르다). 기획안에 쇼츠 구성(쇼츠 제목·주제·내용)이 정해져 있으면 그것이 가장 중요하다.
+- 기획안의 쇼츠마다 그 주제·질문에 대한 답이 담긴 구간을 먼저 하나씩 골라라. 이 구간들은 위의 다른 기준보다 앞선다. 남는 수만큼만 다른 구간을 골라라.
+- 기획안 쇼츠에 맞춰 고른 구간은 name 맨 앞에 "기획안 쇼츠 1:"처럼 번호를 붙이고, 제목도 기획안의 쇼츠 제목·주제를 살려 지어라.
+- 여러 장면을 시간표대로 이어 붙이는 몽타주형 쇼츠(예: 시술 현장 스케치)는 말 구간으로 만들 수 없으니 고르지 말고 missing 에 적어라.
+- 기획안 쇼츠에 맞는 구간을 찾지 못하면 억지로 고르지 말고 missing 에 "기획안 쇼츠 2: 이유"처럼 적어라.
+- 촬영 장면·일정·협조 요청 같은 다른 내용은 무시하라.
+[기획안]
+${st.plan.slice(0, 12000)}
+`;
+const planMissing = (j, id) => { const m = (j && Array.isArray(j.missing) ? j.missing : []).map(String).filter(Boolean); if (m.length) show(id, '기획안 쇼츠 중 구간으로 뽑지 못한 것:\n· ' + m.join('\n· ')); };
 function promptCands() {
   const n = Math.min(8, Math.max(2, +$('nCand').value || 5));
   return `너는 유튜브 쇼츠 편집자다. 아래는 완성된 가로 영상(병원 원장 인터뷰/정보 영상)의 대본이다. 각 줄은 "시작초-끝초 | 내용"이고, [효과자막]은 화면에 뜨는 강조 문구, [삽입 이미지]는 화면에 들어가는 자료다. 효과자막만 있고 대사 줄이 없는 곳도 원장이 말을 하고 있는 구간이다.
@@ -2276,9 +2299,9 @@ function promptCands() {
 - ranges는 재생 순서대로 1~3개 조각의 배열이다. 맨 앞에 보여줄 문장이 구간 중간이나 뒤에 있으면 그 부분을 첫 조각으로 떼어 앞에 놓고, 나머지를 뒤에 붙여라. 필요 없는 문장은 조각 사이에서 건너뛰어도 된다.
 - 조각의 시작과 끝은 반드시 대본 줄에 적힌 시작초/끝초 값을 그대로 써라.
 - 후보끼리 구간이 겹치지 않게 하라.
-${learnedText('cands')}
+${learnedText('cands')}${planShorts()}
 아래 모양의 JSON만 답하라.
-{"candidates":[{"type":"자극","open":"바로시작","name":"후보를 한눈에 알 수 있는 짧은 이름","ranges":[[301.2,304.0],[287.3,322.1]],"hook":"맨 앞에 나오는 문장 그대로","reason":"왜 쇼츠감인지 한 문장"}]}
+{"candidates":[{"type":"자극","open":"바로시작","name":"후보를 한눈에 알 수 있는 짧은 이름","ranges":[[301.2,304.0],[287.3,322.1]],"hook":"맨 앞에 나오는 문장 그대로","reason":"왜 쇼츠감인지 한 문장"}]${st.plan ? ',"missing":["…"]' : ''}}
 
 대본 (전체 ${Math.round(st.an.seqEnd / T)}초)
 ${scriptText(0, 1e9)}`;
@@ -2458,7 +2481,7 @@ ${learnedText('detail')}지킬 것: 의료 광고다. "100% 효과", "완치", "
 }
 function ensureLines(c) { if (!c.lines) { const r = E.spokenLines(st.M, st.an, c.tick); c.lines = r.lines; c.noTranscript = r.noTranscript; tidyLines(c); } }
 function applyCands(j) {
-  const list = (j && j.candidates) || []; if (!list.length) throw new Error('후보가 비어 있습니다');
+  const list = (j && j.candidates) || []; planMissing(j, 'err3'); if (!list.length) throw new Error('후보가 비어 있습니다');
   st.cands = list.map(c => ({ type: String(c.type || ''), open: /바로/.test(String(c.open || '')) ? '바로시작' : '질문', name: String(c.name || ''), hook: String(c.hook || ''), reason: String(c.reason || ''), tick: snapRanges(c.ranges || []), sel: false, detail: null, lines: null, pre: c.titles || c.emph || c.opening ? { titles: c.titles, hook: c.opening, emph: c.emph, labels: c.labels, caps: {} } : null })).filter(c => c.tick.length);
   // 문구가 같이 온 후보는 바로 준비해 둔다 → 체크만 하면 만들 수 있다
   for (const c of st.cands) if (c.pre) { try { ensureLines(c); applyDetail(c, c.pre); } catch (er) { c.err = String(er.message || er); } }

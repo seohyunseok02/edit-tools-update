@@ -93,6 +93,9 @@ details summary{cursor:pointer;color:var(--mute);font-size:13px}
     <div class="actions" id="tplRow" hidden><label>구간마다 바꿀 제목 자막 <select id="titleSel"></select></label></div>
     <div class="actions" id="dirRow" hidden><label style="flex:1 1 100%">템플릿 폴더 위치 <input type="text" id="tplDir" spellcheck="false" autocomplete="off" style="width:min(100%,620px)" placeholder="템플릿 .prproj 가 들어 있는 폴더 경로를 붙여 넣으세요"></label></div>
     <p class="note" id="dirNote" hidden></p>
+    <label class="note" style="display:block;margin-top:10px"><input type="checkbox" id="hasPlan"> 기획안(촬영 구성안)이 있나요? <span>— 기획안에 정해 둔 쇼츠 구성이 있으면 그 내용에 맞는 구간을 먼저 뽑습니다.</span></label>
+    <div class="drop" id="dropPlan" tabindex="0" role="button" hidden style="margin-top:8px"><b>기획안</b><span id="namePlan">.docx 또는 .txt</span></div>
+    <input type="file" id="fileGihoek" accept=".docx,.txt" hidden>
     <div class="msg" id="err1" hidden></div>
   </section>
 
@@ -2203,6 +2206,26 @@ function ready() {
   $('info').textContent = parts.join('\n'); $('info').style.whiteSpace = 'pre-wrap'; renderClips();
 }
 
+/* ---------- 기획안 (선택): 정해 둔 쇼츠 구성대로 구간을 뽑게 한다 ---------- */
+(() => { const d = $('dropPlan'), f = $('fileGihoek'), N0 = $('namePlan').textContent;
+  const load = async file => { try { const b = new Uint8Array(await file.arrayBuffer()); st.plan = /\.docx$/i.test(file.name) ? await E.docxText(b) : new TextDecoder().decode(b).trim(); $('namePlan').textContent = `${file.name} (${st.plan.length.toLocaleString()}자)`; d.classList.add('ok'); } catch (er) { st.plan = ''; $('namePlan').textContent = '기획안을 읽지 못했습니다: ' + er.message; d.classList.remove('ok'); } };
+  $('hasPlan').onchange = () => { d.hidden = !$('hasPlan').checked; if (!$('hasPlan').checked) { st.plan = ''; $('namePlan').textContent = N0; d.classList.remove('ok'); } };
+  d.onclick = () => f.click(); d.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); f.click(); } };
+  f.onchange = e => { const x = e.target.files[0]; e.target.value = ''; if (x) load(x); };
+  d.ondragover = e => { e.preventDefault(); d.classList.add('over'); }; d.ondragleave = () => d.classList.remove('over');
+  d.ondrop = e => { e.preventDefault(); d.classList.remove('over'); const x = e.dataTransfer.files[0]; if (x) load(x); };
+})();
+const planShorts = () => !st.plan ? '' : `
+[기획안]은 촬영 전에 만든 구성안이다(업체마다 형식이 다르다). 기획안에 쇼츠 구성(쇼츠 제목·주제·내용)이 정해져 있으면 그것이 가장 중요하다.
+- 기획안의 쇼츠마다 그 주제·질문에 대한 답이 담긴 구간을 먼저 하나씩 골라라. 이 구간들은 위의 다른 기준보다 앞선다. 남는 수만큼만 다른 구간을 골라라.
+- 기획안 쇼츠에 맞춰 고른 구간은 why 맨 앞에 "기획안 쇼츠 1:"처럼 번호를 붙이고, 제목도 기획안의 쇼츠 제목·주제를 살려 지어라.
+- 여러 장면을 시간표대로 이어 붙이는 몽타주형 쇼츠(예: 시술 현장 스케치)는 말 구간으로 만들 수 없으니 고르지 말고 missing 에 적어라.
+- 기획안 쇼츠에 맞는 구간을 찾지 못하면 억지로 고르지 말고 missing 에 "기획안 쇼츠 2: 이유"처럼 적어라.
+- 촬영 장면·일정·협조 요청 같은 다른 내용은 무시하라.
+[기획안]
+${st.plan.slice(0, 12000)}
+`;
+const planMissing = (j, id) => { const m = (j && Array.isArray(j.missing) ? j.missing : []).map(String).filter(Boolean); if (m.length) show(id, '기획안 쇼츠 중 구간으로 뽑지 못한 것:\n· ' + m.join('\n· ')); };
 /* ---------- 2. 구간 ---------- */
 function makePrompt() {
   const L = st.lines, n = Math.max(1, +$('nClip').value || 5), lo = +$('minSec').value || 35, hi = +$('maxSec').value || 70, tt = st.tp.titleTexts;
@@ -2217,9 +2240,9 @@ function makePrompt() {
 - 제목: 쇼츠 화면 위에 계속 떠 있는 두 줄이다. sub는 위의 작은 줄(${tt[1] ? `지금 템플릿에는 "${tt[1]}"` : '예: "원장님이 알려주는"'}처럼 12자 이내), main은 아래의 큰 줄(${tt[0] ? `지금 템플릿에는 "${tt[0]}"` : '예: "200만원 추천 시술"'}처럼 공백 포함 11자 이내). 그 구간의 내용을 정확히 담되, 궁금증을 부르게 써라. 구간마다 main은 달라야 한다.
 - 의료 광고다. "100% 효과", "완치", "부작용 없음"처럼 효과를 보장하는 표현은 쓰지 마라.
 - why: 왜 이 구간인지 한 구절.
-
+${planShorts()}
 아래 모양의 JSON만 답하라. 설명이나 다른 말은 붙이지 마라.
-{"clips":[{"from":12,"to":31,"sub":"…","main":"…","why":"…"}]}
+{"clips":[{"from":12,"to":31,"sub":"…","main":"…","why":"…"}]${st.plan ? ',"missing":["…"]' : ''}}
 
 [대본] 줄 번호 | 시작초-끝초 | 말  (전체 ${Math.round((L[L.length - 1].t1 - L[0].t0) / T)}초)
 ${L.map((l, i) => `L${i} | ${E.sec(l.t0)}-${E.sec(l.t1)} | ${l.text}`).join('\n')}`;
@@ -2227,7 +2250,7 @@ ${L.map((l, i) => `L${i} | ${E.sec(l.t0)}-${E.sec(l.t1)} | ${l.text}`).join('\n'
 /* 구간의 시작과 끝을 가장 가까운 컷 경계에 붙인다 */
 function toCut(t) { if (!st.cuts || st.cutsOf !== st.an) { const s = new Set(); for (const c of st.an.footage) { s.add(c.start); s.add(c.end); } st.cuts = [...s].sort((a, b) => a - b); st.cutsOf = st.an; } let best = t, d = 0.5 * T; for (const x of st.cuts) { const dd = Math.abs(x - t); if (dd < d) { d = dd; best = x; } else if (x > t + d) break; } return best; }
 function applyClips(j) {
-  const L = st.lines, out = [];
+  const L = st.lines, out = []; planMissing(j, 'err2');
   for (const x of (j && j.clips) || []) { let a = +x.from, b = +x.to; if (isNaN(a) || isNaN(b) || !L[a] || !L[b]) continue; if (b < a) [a, b] = [b, a]; out.push({ t0: toCut(L[a].t0), t1: toCut(L[b].t1), main: String(x.main || '').trim(), sub: String(x.sub || '').trim(), why: String(x.why || '').trim(), on: true }); }
   if (!out.length) throw new Error('쓸 수 있는 구간이 없습니다');
   st.clips = out.sort((p, q) => p.t0 - q.t0); st.built = false; renderClips();

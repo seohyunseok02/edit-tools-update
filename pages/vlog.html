@@ -78,6 +78,9 @@ textarea{width:100%;min-height:56px;font:13px/1.5 var(--font)}
     <div class="drop" id="dropP" tabindex="0" role="button"><b>가안 프로젝트(.prproj)</b><span id="nameP">여기에 끌어다 놓거나 눌러서 고르세요</span></div>
     <input type="file" id="fileP" accept=".prproj" hidden>
     <div class="actions"><label>시퀀스 <select id="seqSel"></select></label><span class="note" id="info"></span></div>
+    <label class="note" style="display:block;margin-top:10px"><input type="checkbox" id="hasPlan"> 기획안(촬영 구성안)이 있나요? <span>— 대본과 따로 넣습니다. "기획안"이라고 왔어도 원장님이 할 말이 그대로 적힌 원고면 대본 칸에 넣으세요.</span></label>
+    <div class="drop" id="dropPlan" tabindex="0" role="button" hidden style="margin-top:8px"><b>기획안</b><span id="namePlan">.docx 또는 .txt — 주제·인터뷰 질문·핵심 메시지만 참고합니다</span></div>
+    <input type="file" id="fileGihoek" accept=".docx,.txt" hidden>
     <div class="msg" id="err1" hidden></div>
   </section>
 
@@ -2215,6 +2218,13 @@ function bestWindow(c, fr, L, ref) {
   return best;
 }
 
+const PLAN0 = $('namePlan').textContent;
+$('hasPlan').onchange = () => { $('dropPlan').hidden = !$('hasPlan').checked; if (!$('hasPlan').checked) { st.plan = ''; st.planName = ''; $('namePlan').textContent = PLAN0; $('dropPlan').classList.remove('ok');  } };
+hookDrop('dropPlan', 'fileGihoek', async f => { const file = f && f.length != null && !f.name ? f[0] : f;
+  try { const b = new Uint8Array(await file.arrayBuffer()); st.plan = /\.docx$/i.test(file.name) ? await E.docxText(b) : new TextDecoder().decode(b).trim(); st.planName = file.name; $('namePlan').textContent = `${file.name} (${st.plan.length.toLocaleString()}자)`; $('dropPlan').classList.add('ok'); }
+  catch (er) { st.plan = ''; $('namePlan').textContent = '기획안을 읽지 못했습니다: ' + er.message; $('dropPlan').classList.remove('ok'); }
+   });
+const planBlock = kind => !st.plan ? '' : '\n' + "[기획안]은 촬영 전에 만든 구성안이다(업체마다 형식이 다르다). 영상 주제, 인터뷰 질문, 꼭 전할 메시지를 알기 위해서만 써라. 촬영 일정·타임테이블·협조 요청·쇼츠 계획은 무시하라. 기획안에 없는 말이라는 이유로 빼지 마라(현장 대화·즉석 답변도 주제에 맞으면 남긴다)." + (kind === 'broll' ? ' 기획안의 촬영 장면 목록은 어떤 장면이 중요한지 아는 데 써라. 기획안에 있는 장면(예: 장비 클로즈업, 시술 준비)은 흐리지 않으면 남기고, desc 끝에 해당하는 기획안 장면 이름을 [ ]로 붙여라(예: "장비 세팅 [SCENE 03]").' : ' 기획안의 인터뷰 질문에 대한 답과 핵심 메시지는 꼭 살려라.') + '\n[기획안]\n' + st.plan.slice(0, 12000) + '\n';
 /* ---------- 2-2. GPT ---------- */
 async function gptFetch(body) {
   const base = $('gptBase').value.trim().replace(/\/+$/, ''), key = $('gptKey').value.trim();
@@ -2233,7 +2243,7 @@ function brollPrompt(list, memo) {
 - use: 이 장면을 영상에 넣을지(true/false). 흐리거나 흔들려 못 쓰거나, 바로 앞 클립과 거의 같은 장면의 반복이거나, 의미 없는 바닥·벽·렌즈 가림이면 false. 분위기·이동·시술·제품·풍경처럼 이야기를 이어 주는 장면은 true.
 - desc: 무슨 장면인지 15자 안팎(예: "아침 주방, 아이 밥 챙김", "레이저 시술 손 클로즈업").
 - 환자 얼굴이 크게 나오면 desc 끝에 "(환자 얼굴)"을 붙여라.
-${memo ? '편집 메모: ' + memo + '\n' : ''}아래 모양의 JSON만 답하라. {"clips":[{"n":1,"use":true,"desc":"…"}]}
+${memo ? '편집 메모: ' + memo + '\n' : ''}${planBlock('broll')}아래 모양의 JSON만 답하라. {"clips":[{"n":1,"use":true,"desc":"…"}]}
 클립 번호: ${list.map((c, i) => `${i + 1}=${c.name}`).join(', ')}`;
 }
 // 말 판단: 발화 목록(규칙으로 정리한 뒤)을 주고 뺄 것·되살릴 것을 받는다
@@ -2242,7 +2252,7 @@ function talkPrompt(units, budgetSec, nowSec, memo) {
 - 촬영 지시·NG·다시 하겠다는 말, 같은 말 반복(내용이 충실한 쪽 하나만), 의미 없는 추임새만 있는 말, 주변 소음·남의 말
 - 대화가 어색해지지 않게 질문과 답은 같이 둬라. 원장님의 생각·하루 소개·시술 설명은 살려라.
 목표: 말 부분 전체 약 ${Math.round(budgetSec / 60)}분 이내(지금 규칙 정리 뒤 약 ${(nowSec / 60).toFixed(1)}분). 짧아도 되지만 이야기가 끊기지 않게.
-${memo ? '편집 메모: ' + memo + '\n' : ''}[규칙] 칸이 drop 인 것은 프로그램이 이미 뺀 것이다. 틀렸으면 keep 에 넣어라.
+${memo ? '편집 메모: ' + memo + '\n' : ''}${planBlock('talk')}[규칙] 칸이 drop 인 것은 프로그램이 이미 뺀 것이다. 틀렸으면 keep 에 넣어라.
 아래 모양의 JSON만 답하라. {"drop":[{"i":3,"why":"…"},{"i":[10,12],"why":"…"}],"keep":[{"i":5,"why":"…"}]}
 [발화] 번호 | 시작초-끝초 | 규칙 | 말
 ${units.map(u => `${u.i} | ${E.sec(u.t0)}-${E.sec(u.t1)} | ${u.d === 'drop' ? 'drop' : '-'} | ${u.text}`).join('\n')}`;
