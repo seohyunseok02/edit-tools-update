@@ -775,10 +775,15 @@ function buildShort(M, S, an, sh, plan, opt) {
   const put = (arr, i, n) => arr[Math.min(i, arr.length - 1)].push(n);
   const bring = (c, p) => { const n = S.importClip(M, c.node); S.setTimes(n, p.ds, p.de, Math.round(c.inPoint + (p.a - c.start))); return n; };
 
+  // 새로 만든 강조 자막(sfx 칸이 있는 것)이 떠 있는 동안은 효과자막 편집기처럼 영상을 키운다. 본편 효과자막 자리는 본편에서 이미 키워져 있다
+  const bumpWins = (plan.emph || []).filter(e => e.sfx != null).map(e => [e.t0, e.t1]);
+  if (plan.hook && plan.hook.sfx != null && plan.hook.style !== 'none') bumpWins.push([ranges[0][0], ranges[0][0] + hookLen(ranges, plan.hook)]);
+  const bump = opt.bump == null ? 10 : +opt.bump;
   // 1) 촬영 영상 + 목소리
   for (const c of an.footage) for (const p of pieces(c.start, c.end)) {
     const n = bring(c, p), m = S.ensureMotion(n);
     if (m) { S.scaleParam(m.scale, factor); const x = (opt.camX || {})[baseName(c.media)]; S.setPos(m.pos, x == null ? null : x, null); }
+    if (m && bump && bumpWins.some(w => Math.min(w[1], p.b) - Math.max(w[0], p.a) >= (p.b - p.a) * 0.5)) addToParam(m.scale, bump);
     put(vAdd, an.camTracks.indexOf(c.track), n);
   }
   for (const c of an.voice.concat(an.sfx)) for (const p of pieces(c.start, c.end)) put(aAdd, c.track, bring(c, p));
