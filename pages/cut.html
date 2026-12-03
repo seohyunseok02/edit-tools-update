@@ -346,9 +346,11 @@ class Proj {
   }
   constructor(text, name) {
     const at = text.indexOf('<PremiereData'); if (at < 0) throw new Error('프리미어 프로젝트 파일이 아닙니다: ' + name);
+    // 프리미어는 XML에 쓸 수 없는 제어 문자(예: 글자 입력 중 Ctrl+D로 들어간 U+0004)도 클립 이름에 그대로 저장한다 → 띄어쓰기로 바꿔 읽는다
+    this.fixedChars = (text.match(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g) || []).length; if (this.fixedChars) text = text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, ' ');
     this.name = name; this.prefix = text.slice(0, at);
     this.doc = new DOMParser().parseFromString(text, 'application/xml');
-    if (this.doc.getElementsByTagName('parsererror').length) throw new Error('프로젝트 파일을 해석하지 못했습니다: ' + name);
+    if (this.doc.getElementsByTagName('parsererror').length) { const m = /line (\d+) at column (\d+)/.exec(this.doc.getElementsByTagName('parsererror')[0].textContent || ''); throw new Error('프로젝트 파일을 해석하지 못했습니다: ' + name + (m ? ` (${m[1]}번째 줄 ${m[2]}번째 글자 근처가 깨져 있습니다. 프리미어에서 다른 이름으로 다시 저장해 보세요)` : '')); }
     this.root = this.doc.documentElement; this.byId = new Map(); this.byUid = new Map(); this.hashIdx = new Map();
     this.maxId = 0; this.maxNode = 0; this.xmaps = new WeakMap(); this.imported = 0; this._info = new Map();
     for (let n = this.root.firstElementChild; n; n = n.nextElementSibling) this._reg(n);
