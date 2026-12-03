@@ -773,7 +773,18 @@ function analyzeShorts(S) {
   // 이미 만든 쇼츠에서 카메라별 위치·크기 배우기
   const cams = {}; for (const c of all) if (c.kind === 'video' && c.motion) { const k = baseName(c.media); (cams[k] = cams[k] || []).push(c.motion); }
   const learned = {}; for (const k in cams) { const xs = cams[k].map(m => m.x).sort((a, b) => a - b); learned[k] = { x: xs[xs.length >> 1] }; }
-  return { seq, end, T, roles, emojis, learned, variants, designs, texts: texts.filter(c => c.start < 120 * TICKS) };
+  // 효과음 모음: 짧은 이름표 글자(POP, CLICKBELL…) 아래 깔린 짧은 소리 = 그 분류의 효과음. 같은 시각에 겹친 소리는 한 벌로 같이 낸다
+  const aud = seq.atracks.flatMap((t, i) => S.items(t).map(n => Object.assign(S.info(n), { track: i }))), used = {};
+  for (const a of aud) used[a.name] = (used[a.name] || 0) + 1; // 여러 번 잘려 깔린 소리(촬영 음성)는 효과음이 아니다
+  const sfxCats = [];
+  for (const c of texts) {
+    if (c === T.cap || c.layers.length !== 1) continue; const name = (c.layers[0].text || '').replace(/\s+/g, ' ').trim(); if (!name || [...name].length > 16) continue;
+    if (all.some(v => v.kind === 'video' && v.start < c.end && v.end > c.start)) continue; // 촬영 영상 위의 이름표(제품명 등)는 모음이 아니다
+    const under = aud.filter(a => a.start >= c.start - 0.05 * TICKS && a.start < c.end && a.end - a.start < 5 * TICKS && used[a.name] <= 4).sort((x, y) => x.start - y.start), sets = [];
+    for (const a of under) { const g = sets.find(z => Math.abs(z[0].start - a.start) < 0.05 * TICKS); if (g) g.push(a); else sets.push([a]); }
+    if (sets.length >= 2) sfxCats.push({ name, sets });
+  }
+  return { seq, end, T, roles, emojis, learned, variants, designs, sfxCats, texts: texts.filter(c => c.start < 120 * TICKS) };
 }
 
 /* ---------------- 쇼츠 한 편 만들기 ----------------
@@ -839,7 +850,7 @@ function buildShort(M, S, an, sh, plan, opt) {
   // 5) 강조 자막 + 이모지 (훅 포함)
   const emph = [];
   if (plan.hook && plan.hook.style !== 'none' && (plan.hook.big || plan.hook.small)) emph.push({ ds: T0, de: snap(T0 + hookLen(ranges, plan.hook)), hook: true, ...plan.hook });
-  for (const e of plan.emph || []) for (const p of pieces(e.t0, e.t1, e.r)) emph.push({ ...e, ds: p.ds, de: p.de });
+  for (const e of plan.emph || []) pieces(e.t0, e.t1, e.r).forEach((p, k) => emph.push({ ...e, ds: p.ds, de: p.de, sfx: k ? '' : e.sfx }));
   emph.sort((a, b) => a.ds - b.ds); for (let i = 0; i + 1 < emph.length; i++) if (emph[i].de > emph[i + 1].ds) emph[i].de = emph[i + 1].ds;
   if (!sh.T.emph && emph.length) warn('쇼츠 강조 자막 견본을 찾지 못해 효과자막을 넣지 않았습니다.');
   if (sh.T.emph) for (const e of emph) {
@@ -857,6 +868,19 @@ function buildShort(M, S, an, sh, plan, opt) {
       const em = e.emoji && sh.emojis.find(x => x.name === e.emoji);
       if (em) { try { retarget(S, g, em, emojiTpl); } catch (er) { warn(`이모지 "${e.emoji}"를 넣지 못해 견본 틀을 남겼습니다: ${er.message}`); } }
       vAdd[L.emoji].push(g);
+    }
+  }
+  // 5-2) 효과음: 본편에 효과가 없어 새로 만든 강조 자막(sfx = 분류 이름)에만, 쇼츠 디자인 프로젝트의 효과음 모음에서 골라 깐다
+  const wantSfx = emph.filter(e => e.sfx && e.de - e.ds >= fr), cats = sh.sfxCats || [];
+  if (wantSfx.length && !cats.length) warn('쇼츠 디자인 프로젝트에서 효과음 모음(POP 같은 이름표 아래 깔린 효과음)을 찾지 못해 효과음 없이 강조 자막만 넣었습니다.');
+  else if (wantSfx.length) {
+    const busy = new Set(an.voice.concat(an.bgm, an.sfx).map(c => c.track)), free = at.map((t, i) => i).filter(i => !busy.has(i));
+    const lanes = free.length ? free : [...new Set(an.sfx.map(c => c.track))];
+    if (!lanes.length) warn('쇼츠 시퀀스에 효과음을 놓을 빈 오디오 트랙이 없어 효과음을 넣지 못했습니다. 쇼츠 디자인 프로젝트에 오디오 트랙을 하나 더 만들어 주세요.');
+    const key = x => String(x).replace(/\s/g, '').toUpperCase(), turn = {};
+    if (lanes.length) for (const e of wantSfx) {
+      const cat = cats.find(x => key(x.name) === key(e.sfx)) || cats[0], k = turn[cat.name] = ((turn[cat.name] ?? -1) + 1) % cat.sets.length; // 같은 분류 안에서 돌아가며 고른다
+      cat.sets[k].forEach((a, j) => { const n = S.cloneClip(a.node); S.setTimes(n, e.ds, e.ds + (a.end - a.start), null); aAdd[lanes[Math.min(j, lanes.length - 1)]].push(n); });
     }
   }
   // 6) 제목
@@ -2308,10 +2332,23 @@ ${learnedText('cands')}${planShorts()}
 대본 (전체 ${Math.round(st.an.seqEnd / T)}초)
 ${scriptText(0, 1e9)}`;
 }
+/* 본편에 효과자막이 없던 구간(쇼츠 구다리를 따로 찍어 본편에서 뺀 경우 등): 강조할 곳과 효과음 분류를 AI가 직접 고른다 */
+function sfxNames() { return ((st.sh && st.sh.sfxCats) || []).map(x => x.name); }
+function autoEmphRule(where) {
+  const n = sfxNames();
+  return `강조 자막 목록. 원래 영상에 효과자막이 없으니 대사를 보고 강조할 곳을 직접 골라라. 쇼츠 7~8초에 하나꼴(최소 2개)로, 서로 4초 이상 떨어지게 하고, 맨 앞 문구가 떠 있는 시작 2~3초와는 겹치지 않게 하라. 핵심 정보, 반전, 숫자, 결론처럼 놓치면 안 되는 말에 넣어라.
+   · ${where === 'line' ? 'line: 강조 자막이 시작할 대사 줄 번호(L 뒤의 숫자). 그 줄이 시작할 때 효과음과 함께 뜬다.' : 'at: 강조 자막이 시작할 시각(대본에 적힌 그 줄의 시작 초를 그대로). 그때 효과음과 함께 뜬다.'}
+   · big: 핵심 문구. 공백 포함 9자를 절대 넘기지 마라(넘으면 화면 밖으로 나간다). 길어지면 앞부분을 small로 올려 두 줄로 만들어라.
+   · small: big 위에 얹는 보조 줄, 16자 이내. 짧은 한마디면 빈 문자열로 둬라. 한 줄짜리와 두 줄짜리가 섞이게 하라.
+   · big 안에서 가장 강조할 낱말과 나머지를 "|"로 한 번 나눠라. 앞부분이 강조 색, 뒷부분이 흰색으로 나온다. 예: "치료를 하는| 개념". 전부 강조할 짧은 문구면 "|" 없이 써라.
+   · sec: 화면에 떠 있을 시간(초). 그 말이 끝날 때까지로 1.5~4 사이.
+   · 그때 하는 말의 뜻을 유지하되 세로 화면에 맞게 줄여라.${n.length ? `
+   · sfx: 같이 낼 효과음 분류. ${n.join(', ')} 중 하나를 이름 그대로 써라. 분류 이름의 뜻에 맞춰 그 문구 분위기에 어울리는 것을 골라라(예: 좋은 결과·장점은 긍정 쪽, 주의·잘못된 상식·단점은 부정 쪽, 가벼운 정보 강조는 팝·딩 쪽). 한 가지만 계속 쓰지 마라. 맨 앞 문구(hook/opening)에도 sfx를 넣어라.` : ''}`;
+}
 function promptDetail(c) {
   const sh = st.sh, a = Math.min(...c.tick.map(r => r[0])) / T, b = Math.max(...c.tick.map(r => r[1])) / T;
   const lines = c.lines.map((l, i) => `L${i} | ${E.sec(l.t0)}-${E.sec(l.t1)} | ${l.src === 'asr' ? '(받아쓰기) ' : ''}${l.text}`).join('\n');
-  const fx = slotText(c);
+  const fx = slotText(c), auto = !fxSlots(c).length;
   return `너는 유튜브 쇼츠 편집자다. 병원 영상에서 아래 구간을 쇼츠로 만든다. 쇼츠용 문구를 써라.
 
 구간 유형: ${c.type} / 시작 방식: ${c.open} / 이름: ${c.name}
@@ -2319,20 +2356,20 @@ function promptDetail(c) {
 [쇼츠에 나오는 대사 줄] 재생 순서대로다. 각 줄은 화면 아래 말자막으로 나간다. "(받아쓰기)" 줄은 음성 인식 결과라 틀린 글자가 있을 수 있다.
 ${lines}
 
-[강조 자막을 넣을 자리] 원래 가로 영상에서 효과자막과 효과음이 나오던 시각이다. 번호 | 시작 | 원래 문구 | 그때 하는 말
+${auto ? '' : `[강조 자막을 넣을 자리] 원래 가로 영상에서 효과자막과 효과음이 나오던 시각이다. 번호 | 시작 | 원래 문구 | 그때 하는 말
 ${fx}
-
+`}
 만들 것
 1) titles: 쇼츠 화면 상단에 계속 떠 있는 제목 후보 3개. 각도를 다르게: "궁금증"(답이 궁금해지게), "반박"(사람들이 알던 것과 반대라고 말하기), "자극"(센 표현으로 눈길 끌기). main은 큰 줄로 공백 포함 9자 이내, sub는 그 위 작은 줄로 14자 이내. 내용과 어긋나면 안 된다.
 2) hook: 맨 앞 조각 위에 띄울 문구. style은 "card"(검은 배경에 질문을 크게 — 시작 방식이 "질문"일 때), "over"(영상 위에 강조 문구만 얹기 — "바로시작"인데 한마디 얹으면 더 셀 때), "none"(아무것도 얹지 않고 말자막만 — 첫 문장 자체가 충분히 셀 때) 중 하나. big은 10자 이내, small은 16자 이내 보조 줄. none이면 둘 다 빈 문자열.
-3) emph: 강조 자막 목록. 아래 [강조 자막을 넣을 자리]의 모든 항목에 대해 하나씩 쓴다(빠뜨리면 효과음만 나고 화면이 빈다). 각 강조 자막은 그 효과자막이 원래 뜨던 시각에 효과음과 함께 뜬다.
+${auto ? '3) emph: ' + autoEmphRule('line') + '\n' : `3) emph: 강조 자막 목록. 아래 [강조 자막을 넣을 자리]의 모든 항목에 대해 하나씩 쓴다(빠뜨리면 효과음만 나고 화면이 빈다). 각 강조 자막은 그 효과자막이 원래 뜨던 시각에 효과음과 함께 뜬다.
    · fx: 그 자리의 효과자막 번호.
    · big: 핵심 문구. 공백 포함 9자를 절대 넘기지 마라(넘으면 화면 밖으로 나간다). 길어지면 앞부분을 small로 올려 두 줄로 만들어라.
    · small: big 위에 얹는 보조 줄, 16자 이내. 원래 효과자막이 두 줄(보조 줄 + 핵심 줄)이었거나 문구가 길면 채우고, 짧은 한마디면 빈 문자열로 둬라. 한 줄짜리와 두 줄짜리가 섞이게 하라.
    · big 안에서 가장 강조할 낱말과 나머지를 "|"로 한 번 나눠라. 앞부분이 강조 색, 뒷부분이 흰색으로 나온다. 띄어쓰기가 필요하면 "|" 뒤에 공백을 넣어라. 예: "치료를 하는| 개념", "사실|이고요". 전부 강조할 짧은 문구면 "|" 없이 써라.
    · sec: 화면에 떠 있을 시간(초). 그 자리의 "그때 하는 말" 가운데 이 문구와 내용이 맞는 부분이 끝날 때까지로 잡되 1.5~4 사이로. 그 뒤의 말은 말자막으로 나간다.
    · 원래 문구의 뜻을 유지하되 세로 화면에 맞게 줄여라.
-4) labels: 효과자막 중 강조 문구가 아니라 삽입 이미지에 붙은 이름표(제품명·기기명 등)인 것의 번호 배열. emph에는 넣지 마라.
+`}4) labels: 효과자막 중 강조 문구가 아니라 삽입 이미지에 붙은 이름표(제품명·기기명 등)인 것의 번호 배열. emph에는 넣지 마라.
 5) caps: "(받아쓰기)" 줄은 화면 아래 말자막으로 나간다. 말자막은 인물이 실제로 한 말과 거의 똑같아야 한다. 요약하거나 다른 표현으로 바꾸지 마라. {"줄번호":"바로잡은 자막"} 모양으로 받아쓰기 줄 번호를 하나도 빼지 말고 넣어라. 할 일은 하나뿐이다: 받아쓰기가 잘못 들은 낱말을 실제로 한 말로 되돌리는 것(예: "마시셔도"→"맞으셔도", "습관이"→"효과가", "만드셔야"→"맞으셔야"). 아래 참고 2(같은 촬영분의 다른 편집본 자막)가 가장 믿을 만한 근거이니, 해당하는 문장을 찾아 그 낱말과 어미를 그대로 따르라. 말투, 어미("~고요", "~하시면", "~봅니다"), 낱말 순서를 바꾸지 말고, 한 말을 빼거나 없는 말을 더하지 마라. 각 줄에는 그 줄의 시간에 실제로 들리는 부분만 담아라(문장이 여러 줄에 걸쳐 있으면 받아쓰기 줄이 나뉜 자리 그대로 나눈다). 마침표와 쉼표만 지워라. 확신이 없는 낱말은 받아쓰기 그대로 둬라.
 6) emoji: hook과 emph 각 항목에 어울리는 이모지를 아래 목록의 이름 그대로 하나 골라 넣어라. 어울리는 게 없거나 목록이 비었으면 빈 문자열.
 
@@ -2341,7 +2378,7 @@ ${learnedText('detail')}지킬 것: 의료 광고다. "100% 효과", "완치", "
 이모지 목록: ${sh.emojis.length ? sh.emojis.map(e => e.name).join(', ') : '(없음)'}
 
 아래 모양의 JSON만 답하라.
-{"titles":[{"angle":"궁금증","main":"…","sub":"…"},{"angle":"반박","main":"…","sub":"…"},{"angle":"자극","main":"…","sub":"…"}],"hook":{"style":"card","big":"…","small":"…","emoji":""},"emph":[{"fx":"1701","big":"맞을 필요는| X","small":"처음부터 비싼 제품","sec":2.2,"emoji":""}],"labels":["1690"],"caps":{"3":"…"}}
+{"titles":[{"angle":"궁금증","main":"…","sub":"…"},{"angle":"반박","main":"…","sub":"…"},{"angle":"자극","main":"…","sub":"…"}],"hook":{"style":"card","big":"…","small":"…","emoji":""},"emph":[${auto ? `{"line":4,"big":"맞을 필요는| X","small":"처음부터 비싼 제품","sec":2.2,"emoji":""${sfxNames().length ? ',"sfx":"' + sfxNames()[0] + '"' : ''}}` : '{"fx":"1701","big":"맞을 필요는| X","small":"처음부터 비싼 제품","sec":2.2,"emoji":""}'}],"labels":[${auto ? '' : '"1690"'}],"caps":{"3":"…"}}
 
 참고 1: 구간 앞뒤 대본(${Math.round(a)}~${Math.round(b)}초)
 ${scriptText(a - 6, b + 6)}
@@ -2457,18 +2494,18 @@ function refFor(c) {
 }
 /* 한 번에 다 받기: 후보 구간 + 후보마다 제목·시작 문구·강조 자막 */
 function promptAll() {
-  const p = promptCands(), a = p.indexOf('아래 모양의 JSON만 답하라.'), b = p.indexOf('대본 (전체'), sh = st.sh;
+  const p = promptCands(), a = p.indexOf('아래 모양의 JSON만 답하라.'), b = p.indexOf('대본 (전체'), sh = st.sh, auto = !st.an.fx.length;
   const extra = `그리고 고른 후보마다 쇼츠에 들어갈 문구까지 함께 써라.
 - titles: 쇼츠 화면 상단에 계속 떠 있는 제목 후보 3개. 각도를 다르게: "궁금증"(답이 궁금해지게), "반박"(사람들이 알던 것과 반대라고 말하기), "자극"(센 표현으로 눈길 끌기). main은 큰 줄로 공백 포함 9자 이내, sub는 그 위 작은 줄로 14자 이내. 내용과 어긋나면 안 된다.
 - opening: 맨 앞 조각 위에 띄울 문구. style은 "card"(검은 배경에 질문을 크게 — open이 "질문"일 때), "over"(영상 위에 강조 문구만 얹기 — "바로시작"인데 한마디 얹으면 더 셀 때), "none"(아무것도 얹지 않고 말자막만 — 첫 문장 자체가 충분히 셀 때) 중 하나. big은 10자 이내, small은 16자 이내 보조 줄. none이면 둘 다 빈 문자열.
-- emph: 강조 자막 목록. 그 후보의 ranges 안에서 시작하는 [효과자막 #번호] 줄 하나하나에 대해 빠짐없이 하나씩 쓴다(빠뜨리면 효과음만 나고 화면이 빈다). 맨 앞 조각에서 opening이 대신하는 질문 효과자막과, labels에 넣은 것은 뺀다.
+${auto ? '- emph: ' + autoEmphRule('at') + '\n' : `- emph: 강조 자막 목록. 그 후보의 ranges 안에서 시작하는 [효과자막 #번호] 줄 하나하나에 대해 빠짐없이 하나씩 쓴다(빠뜨리면 효과음만 나고 화면이 빈다). 맨 앞 조각에서 opening이 대신하는 질문 효과자막과, labels에 넣은 것은 뺀다.
    · fx: 그 효과자막 번호(# 뒤의 숫자).
    · big: 핵심 문구. 공백 포함 9자를 절대 넘기지 마라(넘으면 화면 밖으로 나간다). 길어지면 앞부분을 small로 올려 두 줄로 만들어라.
    · small: big 위에 얹는 보조 줄, 16자 이내. 원래 효과자막이 두 줄이었거나 문구가 길면 채우고, 짧은 한마디면 빈 문자열로 둬라. 한 줄짜리와 두 줄짜리가 섞이게 하라.
    · big 안에서 가장 강조할 낱말과 나머지를 "|"로 한 번 나눠라. 앞부분이 강조 색, 뒷부분이 흰색으로 나온다. 띄어쓰기가 필요하면 "|" 뒤에 공백을 넣어라. 예: "치료를 하는| 개념", "사실|이고요". 전부 강조할 짧은 문구면 "|" 없이 써라.
    · sec: 화면에 떠 있을 시간(초). 그 효과자막이 뜨는 동안 하는 말 가운데 이 문구와 내용이 맞는 부분이 끝날 때까지로, 1.5~4 사이.
    · 원래 문구의 뜻을 유지하되 세로 화면에 맞게 줄여라.
-- labels: 효과자막 중 강조 문구가 아니라 삽입 이미지에 붙은 이름표(제품명·기기명 등)인 것의 번호 배열. emph에는 넣지 마라.
+`}- labels: 효과자막 중 강조 문구가 아니라 삽입 이미지에 붙은 이름표(제품명·기기명 등)인 것의 번호 배열. emph에는 넣지 마라.
 - emoji: opening과 emph 각 항목에 어울리는 이모지를 아래 목록의 이름 그대로 하나 골라 넣어라. 어울리는 게 없거나 목록이 비었으면 빈 문자열.
 
 ${learnedText('detail')}지킬 것: 의료 광고다. "100% 효과", "완치", "부작용 없음"처럼 효과를 보장하거나 단정하는 표현, 다른 병원을 깎아내리는 표현은 쓰지 마라. 자극은 말투와 궁금증으로만 올려라.
@@ -2476,7 +2513,7 @@ ${learnedText('detail')}지킬 것: 의료 광고다. "100% 효과", "완치", "
 이모지 목록: ${sh.emojis.length ? sh.emojis.map(e => e.name).join(', ') : '(없음)'}
 
 아래 모양의 JSON만 답하라. 설명이나 다른 말은 붙이지 마라.
-{"candidates":[{"type":"자극","open":"바로시작","name":"후보를 한눈에 알 수 있는 짧은 이름","ranges":[[301.2,304.0],[287.3,322.1]],"hook":"맨 앞에 나오는 문장 그대로","reason":"왜 쇼츠감인지 한 문장","titles":[{"angle":"궁금증","main":"…","sub":"…"},{"angle":"반박","main":"…","sub":"…"},{"angle":"자극","main":"…","sub":"…"}],"opening":{"style":"over","big":"…","small":"…","emoji":""},"emph":[{"fx":"1701","big":"맞을 필요는| X","small":"처음부터 비싼 제품","sec":2.2,"emoji":""}],"labels":["1690"]}]}
+{"candidates":[{"type":"자극","open":"바로시작","name":"후보를 한눈에 알 수 있는 짧은 이름","ranges":[[301.2,304.0],[287.3,322.1]],"hook":"맨 앞에 나오는 문장 그대로","reason":"왜 쇼츠감인지 한 문장","titles":[{"angle":"궁금증","main":"…","sub":"…"},{"angle":"반박","main":"…","sub":"…"},{"angle":"자극","main":"…","sub":"…"}],"opening":{"style":"over","big":"…","small":"…","emoji":""},"emph":[${auto ? `{"at":312.4,"big":"맞을 필요는| X","small":"처음부터 비싼 제품","sec":2.2,"emoji":""${sfxNames().length ? ',"sfx":"' + sfxNames()[0] + '"' : ''}}` : '{"fx":"1701","big":"맞을 필요는| X","small":"처음부터 비싼 제품","sec":2.2,"emoji":""}'}],"labels":[${auto ? '' : '"1690"'}]}]}
 
 `;
   return p.slice(0, a) + extra + p.slice(b);
@@ -2520,6 +2557,24 @@ function applyDetail(c, j) {
   const lead = hookOn && fxSlots(c).find(s => s.r === 0 && !labels.has(s.f.id) && s.t0 < h1);
   if (lead && lead.t0 > h0 && lead.t0 - h0 < 1.2 * T && c.tick[0][1] - lead.t0 > 1.2 * T) c.tick[0] = [lead.t0, c.tick[0][1]];
   const slots = fxSlots(c).filter(s => !labels.has(s.f.id) && !(hookOn && s.r === 0 && s.t0 < h1)), emph = [];
+  const auto = !fxSlots(c).length, cats = sfxNames(), sfxOf = v => { const k = x => String(x).replace(/\s/g, '').toUpperCase(); return cats.find(x => k(x) === k(v || '')) || cats[0] || ''; };
+  if (auto) { // 본편에 효과자막이 없던 구간: AI가 고른 대사 줄에서 새로 띄운다
+    const picks = [];
+    for (const e of j.emph || []) {
+      const l = e.line != null ? L[+String(e.line).replace(/\D/g, '')] : null; let t = l ? l.t0 : parseFloat(e.at) * T; if (!isFinite(t)) continue;
+      const r = l ? l.r : c.tick.findIndex(x => t >= x[0] - 0.3 * T && t < x[1]); if (r < 0) continue;
+      if (!l) { const near = L.filter(x => x.r === r).sort((p, q) => Math.abs(p.t0 - t) - Math.abs(q.t0 - t))[0]; if (near && Math.abs(near.t0 - t) < 2 * T) t = near.t0; } // 말이 시작하는 줄에 맞춘다
+      t = Math.max(t, c.tick[r][0]); if (hookOn && r === 0 && t < h1) continue;
+      if (String(e.big || '').trim()) picks.push({ e, r, t });
+    }
+    picks.sort((p, q) => p.r - q.r || p.t - q.t);
+    const keep = picks.filter((p, k) => !k || picks[k - 1].r !== p.r || p.t - picks[k - 1].t >= 1.5 * T);
+    keep.forEach((p, k) => {
+      const nx = keep[k + 1], limit = nx && nx.r === p.r ? nx.t : c.tick[p.r][1]; if (limit - p.t < 0.6 * T) return;
+      const sfx = sfxOf(p.e.sfx);
+      emph.push(fitEmph({ big: String(p.e.big), small: String(p.e.small || ''), emoji: String(p.e.emoji || ''), sec: Math.min(4.5, Math.max(1.2, +p.e.sec || 3)), sfx, fx: '', src: '본편에 효과자막이 없어 새로 고름', r: p.r, t0: p.t, limit, design: emph.length % nD }));
+    });
+  }
   slots.forEach((s, k) => {
     const nx = slots[k + 1], limit = nx && nx.r === s.r ? Math.min(s.end, nx.t0) : s.end; if (limit - s.t0 < 0.6 * T) return;
     const e = byFx.get(s.f.id), ts = E.layerTexts(s.f).filter(t => !/^(일반|상황|질문|Q)/.test(t));
@@ -2527,7 +2582,7 @@ function applyDetail(c, j) {
     if (!item.big.trim()) return;
     emph.push(fitEmph({ ...item, fx: s.f.id, src: ts.join(' / '), r: s.r, t0: s.t0, limit, design: emph.length % nD }));
   });
-  const d = { titles: (j.titles || []).slice(0, 3).map(t => ({ angle: String(t.angle || ''), main: String(t.main || ''), sub: String(t.sub || '') })), pick: 0, hook: { style, big: String(h.big || ''), small: String(h.small || ''), emoji: String(h.emoji || '') }, emph, inserts: defaultInserts(c) };
+  const d = { titles: (j.titles || []).slice(0, 3).map(t => ({ angle: String(t.angle || ''), main: String(t.main || ''), sub: String(t.sub || '') })), pick: 0, hook: { style, big: String(h.big || ''), small: String(h.small || ''), emoji: String(h.emoji || ''), ...(auto ? { sfx: sfxOf(h.sfx) } : {}) }, emph, inserts: defaultInserts(c) };
   if (!d.titles.length) d.titles.push({ angle: '', main: c.name.slice(0, 9), sub: '' });
   for (const id of labels) { const f = st.an.fx.find(x => x.id === id); if (f && c.tick.some(r => f.end > r[0] && f.start < r[1])) d.inserts.push({ id: f.id, name: '이름표: ' + E.layerTexts(f).join(' / '), t0: f.start, mode: 'fit' }); /* 그림과 같이 나오면 그림과 한 묶음으로(혼자면 예전처럼) */ }
   d.inserts.sort((a, b) => a.t0 - b.t0); c.detail = d; renderCands();
@@ -2609,13 +2664,14 @@ function renderDetail(c, i) {
   layoutEmph(c);
   const d = c.detail, L = c.lines, box = el('div', { class: 'detail' }), bind = (inp, obj, key) => { inp.value = obj[key]; inp.oninput = () => { obj[key] = inp.value; }; return inp; };
   const emojiSel = (obj, id) => { const s = el('select', { id }); s.append(el('option', { value: '', text: st.sh.emojis.length ? '이모지 없음(견본 틀)' : '견본 틀' })); for (const e of st.sh.emojis) s.append(el('option', { value: e.name, text: e.name })); s.value = st.sh.emojis.some(e => e.name === obj.emoji) ? obj.emoji : ''; obj.emoji = s.value; s.onchange = () => { obj.emoji = s.value; }; return s; };
+  const sfxSel = (obj, id) => { if (obj.sfx == null || !sfxNames().length) return ''; const s = el('select', { id, title: '같이 낼 효과음 (쇼츠 디자인 프로젝트의 효과음 모음에서 그 분류 안의 소리를 돌아가며 씁니다)' }); s.append(el('option', { value: '', text: '효과음 없음' })); for (const n of sfxNames()) s.append(el('option', { value: n, text: '🔊 ' + n })); s.value = obj.sfx; s.onchange = () => { obj.sfx = s.value; }; return s; };
   const tb = el('div', { class: 'titles' }, el('h4', { text: '제목 (하나를 고르고 고쳐 쓰세요 · 작은 줄 / 큰 줄)' }));
   d.titles.forEach((t, k) => { const r = el('input', { type: 'radio', name: 'title-' + i, id: `title-${i}-${k}` }); r.checked = d.pick === k; r.onchange = () => { d.pick = k; }; tb.append(el('label', {}, r, el('span', { class: 'tag', text: t.angle || '직접' }), bind(el('input', { type: 'text', id: `tsub-${i}-${k}`, placeholder: '작은 줄' }), t, 'sub'), bind(el('input', { type: 'text', id: `tmain-${i}-${k}`, placeholder: '큰 줄' }), t, 'main'))); });
   box.append(tb);
   // 시작 방식
   const hs = el('select', { id: `hstyle-${i}` }); for (const [v, n] of [['card', '질문 카드 (검은 배경에 크게)'], ['over', '영상 위에 강조 문구만'], ['none', '문구 없이 바로 시작']]) hs.append(el('option', { value: v, text: n })); hs.value = d.hook.style; hs.onchange = () => { d.hook.style = hs.value; renderCands(); };
   const hk = el('div', { class: 'rows' }, el('h4', { text: '시작 2~3초 (작은 줄 / 큰 줄 / 이모지)' }), el('div', { class: 'r ins' }, el('span', { class: 't', text: '시작 방식' }), el('span', { class: 'nm', text: c.open === '질문' ? '질문으로 시작하는 구간' : '센 장면으로 바로 시작하는 구간' }), hs));
-  if (d.hook.style !== 'none') hk.append(el('div', { class: 'r' }, el('span', { class: 't', text: '맨 앞 문구' }), bind(el('input', { type: 'text', id: `hs-${i}` }), d.hook, 'small'), bind(el('input', { type: 'text', id: `hb-${i}` }), d.hook, 'big'), emojiSel(d.hook, `he-${i}`)));
+  if (d.hook.style !== 'none') hk.append(el('div', { class: 'r' }, el('span', { class: 't', text: '맨 앞 문구' }), bind(el('input', { type: 'text', id: `hs-${i}` }), d.hook, 'small'), bind(el('input', { type: 'text', id: `hb-${i}` }), d.hook, 'big'), emojiSel(d.hook, `he-${i}`), sfxSel(d.hook, `hx-${i}`)));
   box.append(hk);
   // 강조 자막: 원래 효과자막(효과음)이 시작하는 시각에 뜬다
   const dsel = (obj, id) => { const s = el('select', { id, title: '강조 자막 디자인' }); st.sh.designs.forEach((f, k) => s.append(el('option', { value: k, text: `디자인 ${k + 1} · ${f}` }))); s.value = String(obj.design || 0); s.onchange = () => { obj.design = +s.value; }; return s; };
@@ -2625,7 +2681,7 @@ function renderDetail(c, i) {
     const bigIn = bind(el('input', { type: 'text', id: `eb-${i}-${k}` }), e, 'big'); bigIn.onchange = () => { fitEmph(e); renderCands(); };
     const del = el('button', { id: `ed-${i}-${k}`, title: '이 강조 자막을 빼고 말자막으로 돌립니다', text: '빼기' }); del.onclick = () => { d.emph.splice(k, 1); renderCands(); };
     rows.append(el('div', { class: 'r' }, el('span', { class: 't', text: tc(e.t0 / T) + ' 부터' }), bind(el('input', { type: 'text', id: `es-${i}-${k}` }), e, 'small'), bigIn, emojiSel(e, `ee-${i}-${k}`)),
-      el('div', { class: 'r ins said' }, el('span', { class: 'pair' }, sec, el('span', { class: 't', text: '초' })), el('span', { class: 'nm note', text: (e.long ? '⚠ 큰 줄이 길어 화면을 넘을 수 있습니다 · ' : '') + (e.auto ? '자동으로 채움 · ' : '') + '원래: ' + e.src }), el('span', { class: 'pair' }, dsel(e, `eg-${i}-${k}`), del)));
+      el('div', { class: 'r ins said' }, el('span', { class: 'pair' }, sec, el('span', { class: 't', text: '초' })), el('span', { class: 'nm note', text: (e.long ? '⚠ 큰 줄이 길어 화면을 넘을 수 있습니다 · ' : '') + (e.auto ? '자동으로 채움 · ' : '') + '원래: ' + e.src }), el('span', { class: 'pair' }, sfxSel(e, `ef-${i}-${k}`), dsel(e, `eg-${i}-${k}`), del)));
   });
   if (!d.emph.length) rows.append(el('p', { class: 'note', text: '이 구간에는 강조 자막을 넣을 자리가 없습니다.' }));
   box.append(rows);
@@ -2675,7 +2731,7 @@ $('btnBuild').onclick = async () => {
     let n = 0; const made = [];
     for (const c of st.cands) {
       if (!c.sel || !c.detail) continue; const d = c.detail, t = d.titles[d.pick] || d.titles[0];
-      const plan = { ranges: c.tick, title: { main: t.main, sub: t.sub }, hook: d.hook.style !== 'none' && (d.hook.big || d.hook.small) ? d.hook : null, emph: d.emph.map(e => ({ big: e.big, small: e.small, emoji: e.emoji, design: e.design, t0: e.t0, t1: emphWindow(e)[1], r: e.r })), captions: captionLines(c).map(x => ({ t0: x.t0, t1: x.t1, text: x.l.text, r: x.l.r })), inserts: d.inserts.filter(x => x.mode !== 'drop').map(x => ({ id: x.id, mode: x.mode })) };
+      const plan = { ranges: c.tick, title: { main: t.main, sub: t.sub }, hook: d.hook.style !== 'none' && (d.hook.big || d.hook.small) ? d.hook : null, emph: d.emph.map(e => ({ big: e.big, small: e.small, emoji: e.emoji, design: e.design, t0: e.t0, t1: emphWindow(e)[1], r: e.r, sfx: e.sfx })), captions: captionLines(c).map(x => ({ t0: x.t0, t1: x.t1, text: x.l.text, r: x.l.r })), inserts: d.inserts.filter(x => x.mode !== 'drop').map(x => ({ id: x.id, mode: x.mode })) };
       const r = E.buildShort(st.M, S, an, sh, plan, { camX: st.prof.camX, factor: st.prof.factor }); n++; made.push({ start: r.start, end: r.end, name: c.name || '', type: c.type || '' });
       lines.push(`쇼츠 ${n} "${t.main}" → ${sh.seq.name} 시퀀스 ${tc(r.start / T)} ~ ${tc(r.end / T)}`); for (const w of r.log) lines.push('   · ' + w);
     }

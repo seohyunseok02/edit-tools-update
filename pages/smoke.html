@@ -683,7 +683,18 @@ function analyzeShorts(S) {
   // 이미 만든 쇼츠에서 카메라별 위치·크기 배우기
   const cams = {}; for (const c of all) if (c.kind === 'video' && c.motion) { const k = baseName(c.media); (cams[k] = cams[k] || []).push(c.motion); }
   const learned = {}; for (const k in cams) { const xs = cams[k].map(m => m.x).sort((a, b) => a - b); learned[k] = { x: xs[xs.length >> 1] }; }
-  return { seq, end, T, roles, emojis, learned, variants, designs, texts: texts.filter(c => c.start < 120 * TICKS) };
+  // 효과음 모음: 짧은 이름표 글자(POP, CLICKBELL…) 아래 깔린 짧은 소리 = 그 분류의 효과음. 같은 시각에 겹친 소리는 한 벌로 같이 낸다
+  const aud = seq.atracks.flatMap((t, i) => S.items(t).map(n => Object.assign(S.info(n), { track: i }))), used = {};
+  for (const a of aud) used[a.name] = (used[a.name] || 0) + 1; // 여러 번 잘려 깔린 소리(촬영 음성)는 효과음이 아니다
+  const sfxCats = [];
+  for (const c of texts) {
+    if (c === T.cap || c.layers.length !== 1) continue; const name = (c.layers[0].text || '').replace(/\s+/g, ' ').trim(); if (!name || [...name].length > 16) continue;
+    if (all.some(v => v.kind === 'video' && v.start < c.end && v.end > c.start)) continue; // 촬영 영상 위의 이름표(제품명 등)는 모음이 아니다
+    const under = aud.filter(a => a.start >= c.start - 0.05 * TICKS && a.start < c.end && a.end - a.start < 5 * TICKS && used[a.name] <= 4).sort((x, y) => x.start - y.start), sets = [];
+    for (const a of under) { const g = sets.find(z => Math.abs(z[0].start - a.start) < 0.05 * TICKS); if (g) g.push(a); else sets.push([a]); }
+    if (sets.length >= 2) sfxCats.push({ name, sets });
+  }
+  return { seq, end, T, roles, emojis, learned, variants, designs, sfxCats, texts: texts.filter(c => c.start < 120 * TICKS) };
 }
 
 /* ---------------- 쇼츠 한 편 만들기 ----------------
@@ -749,7 +760,7 @@ function buildShort(M, S, an, sh, plan, opt) {
   // 5) 강조 자막 + 이모지 (훅 포함)
   const emph = [];
   if (plan.hook && plan.hook.style !== 'none' && (plan.hook.big || plan.hook.small)) emph.push({ ds: T0, de: snap(T0 + hookLen(ranges, plan.hook)), hook: true, ...plan.hook });
-  for (const e of plan.emph || []) for (const p of pieces(e.t0, e.t1, e.r)) emph.push({ ...e, ds: p.ds, de: p.de });
+  for (const e of plan.emph || []) pieces(e.t0, e.t1, e.r).forEach((p, k) => emph.push({ ...e, ds: p.ds, de: p.de, sfx: k ? '' : e.sfx }));
   emph.sort((a, b) => a.ds - b.ds); for (let i = 0; i + 1 < emph.length; i++) if (emph[i].de > emph[i + 1].ds) emph[i].de = emph[i + 1].ds;
   if (!sh.T.emph && emph.length) warn('쇼츠 강조 자막 견본을 찾지 못해 효과자막을 넣지 않았습니다.');
   if (sh.T.emph) for (const e of emph) {
@@ -767,6 +778,19 @@ function buildShort(M, S, an, sh, plan, opt) {
       const em = e.emoji && sh.emojis.find(x => x.name === e.emoji);
       if (em) { try { retarget(S, g, em, emojiTpl); } catch (er) { warn(`이모지 "${e.emoji}"를 넣지 못해 견본 틀을 남겼습니다: ${er.message}`); } }
       vAdd[L.emoji].push(g);
+    }
+  }
+  // 5-2) 효과음: 본편에 효과가 없어 새로 만든 강조 자막(sfx = 분류 이름)에만, 쇼츠 디자인 프로젝트의 효과음 모음에서 골라 깐다
+  const wantSfx = emph.filter(e => e.sfx && e.de - e.ds >= fr), cats = sh.sfxCats || [];
+  if (wantSfx.length && !cats.length) warn('쇼츠 디자인 프로젝트에서 효과음 모음(POP 같은 이름표 아래 깔린 효과음)을 찾지 못해 효과음 없이 강조 자막만 넣었습니다.');
+  else if (wantSfx.length) {
+    const busy = new Set(an.voice.concat(an.bgm, an.sfx).map(c => c.track)), free = at.map((t, i) => i).filter(i => !busy.has(i));
+    const lanes = free.length ? free : [...new Set(an.sfx.map(c => c.track))];
+    if (!lanes.length) warn('쇼츠 시퀀스에 효과음을 놓을 빈 오디오 트랙이 없어 효과음을 넣지 못했습니다. 쇼츠 디자인 프로젝트에 오디오 트랙을 하나 더 만들어 주세요.');
+    const key = x => String(x).replace(/\s/g, '').toUpperCase(), turn = {};
+    if (lanes.length) for (const e of wantSfx) {
+      const cat = cats.find(x => key(x.name) === key(e.sfx)) || cats[0], k = turn[cat.name] = ((turn[cat.name] ?? -1) + 1) % cat.sets.length; // 같은 분류 안에서 돌아가며 고른다
+      cat.sets[k].forEach((a, j) => { const n = S.cloneClip(a.node); S.setTimes(n, e.ds, e.ds + (a.end - a.start), null); aAdd[lanes[Math.min(j, lanes.length - 1)]].push(n); });
     }
   }
   // 6) 제목
