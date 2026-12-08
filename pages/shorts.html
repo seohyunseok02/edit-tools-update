@@ -122,6 +122,7 @@ details summary{cursor:pointer;color:var(--mute);font-size:13px}
       <label title="영상 전체 핵심을 여러 조각으로 이어 붙여 쇼츠 한 편으로 만듭니다. 말자막·강조 자막·효과음은 다른 쇼츠와 똑같이 들어갑니다."><input type="checkbox" id="sumMode"> 요약 쇼츠 (영상 전체를 한 편으로)</label>
       <label>AI <select id="aiMode"></select></label>
       <span class="note" id="findState"></span>
+      <button id="btnTopics" hidden title="촬영 원본을 편마다 대략 잘라(재촬영·NG 포함) 쇼츠01_제목 같은 시퀀스로 만든 프로젝트를 원본 옆에 새 파일로 저장합니다. 원본 파일은 바꾸지 않습니다.">주제별 시퀀스로 정리한 프로젝트 저장</button>
     </div>
     <div id="gptBox" class="kv" hidden>
       <h3>GPT 연결 (OpenAI API)</h3>
@@ -500,6 +501,42 @@ class Proj {
     const e = this.doc.createElement('Item'); e.setAttribute('Index', String(chs(items, 'Item').length)); e.setAttribute('ObjectURef', u);
     items.appendChild(this.doc.createTextNode('\t')); items.appendChild(e); items.appendChild(this.doc.createTextNode('\n\t\t\t'));
   }
+  /* 시퀀스를 새 이름으로 통째로 복제(프로젝트 항목·트랙 포함). 트랙 아이템은 원본 것을 같이 가리키므로 곧바로 buildCut 으로 새로 깔아야 한다.
+     프로젝트 창에는 아직 넣지 않는다(addBin 으로 넣는다). 돌려주는 값: seqs() 항목 + cpi(프로젝트 항목 UID) */
+  dupSequence(seq, name) {
+    const sUid = seq.node.getAttribute('ObjectUID'), refs = n => [...n.querySelectorAll('[ObjectRef],[ObjectURef]')].map(e => this.deref(e)).filter(Boolean);
+    const cpi = chs(this.root, 'ClipProjectItem').find(p => { const st = [this.deref(ch(p, 'MasterClip'))]; for (let d = 0; d < 4 && st.length; d++) { const nx = []; for (const n of st) { if (!n) continue; if (n.querySelector(`[ObjectURef="${sUid}"]`)) return true; nx.push(...refs(n).filter(x => !/Media$|ProjectItem$|TrackItem$/.test(x.tagName))); } st.splice(0, st.length, ...nx); } return false; });
+    if (!cpi) throw new Error('시퀀스의 프로젝트 항목을 찾지 못했습니다: ' + seq.name);
+    const myMc = this.deref(ch(cpi, 'MasterClip')), STOP = /MediaSource$|^Media$|ProjectItem$|TrackItem$/, set = [], seen = new Set(), st = [cpi];
+    while (st.length) {
+      const n = st.pop(); if (seen.has(n)) continue; seen.add(n);
+      if (n !== cpi && (STOP.test(n.tagName) || (n.tagName === 'Sequence' && n !== seq.node) || (n.tagName === 'MasterClip' && n !== myMc))) continue;
+      set.push(n); st.push(...refs(n));
+    }
+    const idm = new Map(), um = new Map();
+    for (const n of set) { const id = n.getAttribute('ObjectID'), u = n.getAttribute('ObjectUID'); if (id) idm.set(id, String(++this.maxId)); if (u) um.set(u, crypto.randomUUID()); }
+    const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, made = new Map();
+    for (const n of set) {
+      const c = n.cloneNode(true), id = n.getAttribute('ObjectID'), u = n.getAttribute('ObjectUID');
+      if (id) c.setAttribute('ObjectID', idm.get(id)); if (u) c.setAttribute('ObjectUID', um.get(u));
+      for (const r of c.querySelectorAll('[ObjectRef]')) { const x = idm.get(r.getAttribute('ObjectRef')); if (x) r.setAttribute('ObjectRef', x); }
+      for (const r of c.querySelectorAll('[ObjectURef]')) { const x = um.get(r.getAttribute('ObjectURef')); if (x) r.setAttribute('ObjectURef', x); }
+      for (const e of c.querySelectorAll('ID,ClipID')) if (UUID.test(e.textContent.trim())) e.textContent = crypto.randomUUID(); // 트랙·클립 고유 번호
+      this._append(c); this._fixHashes(c, null); made.set(n, c);
+    }
+    const nseq = made.get(seq.node), ncpi = made.get(cpi);
+    for (const c of made.values()) for (const e of c.getElementsByTagName('Name')) if (e.textContent === seq.name) e.textContent = name; // 시퀀스·프로젝트 항목·마스터클립 이름 (프로젝트 창은 마스터클립 이름을 보인다)
+    return Object.assign(this.seqs().find(s => s.node === nseq), { cpi: ncpi.getAttribute('ObjectUID') });
+  }
+  /* 프로젝트 창 맨 위에 빈(폴더)을 만들고 항목(UID)들을 넣는다 */
+  addBin(name, uids) {
+    const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;'), u = crypto.randomUUID();
+    const x = new DOMParser().parseFromString(`<BinProjectItem ObjectUID="${u}" ClassID="dbfd6653-24da-480e-a35e-ba45e9504e4b" Version="1"><ProjectItem Version="1"><Node Version="1"><Properties Version="1"/></Node><Name>${esc(name)}</Name></ProjectItem><ProjectItemContainer Version="1"><Items Version="1">${uids.map((v, i) => `<Item Index="${i}" ObjectURef="${v}"/>`).join('')}</Items></ProjectItemContainer></BinProjectItem>`, 'application/xml').documentElement;
+    this._append(this.doc.importNode(x, true));
+    const items = ch(chs(this.root, 'RootProjectItem')[0], 'ProjectItemContainer', 'Items'); if (!items) throw new Error('프로젝트 창 목록을 찾지 못했습니다');
+    const e = this.doc.createElement('Item'); e.setAttribute('Index', String(chs(items, 'Item').length)); e.setAttribute('ObjectURef', u); items.appendChild(e);
+    return u;
+  }
   setTimes(ti, start, end, inPoint) {
     const t = ch(ti, 'ClipTrackItem', 'TrackItem'); let st = ch(t, 'Start'); const en = ch(t, 'End');
     if (start) { if (!st) { st = this.doc.createElement('Start'); t.insertBefore(st, en); t.insertBefore(this.doc.createTextNode('\n\t\t\t\t'), en); } st.textContent = String(start); }
@@ -567,8 +604,8 @@ class Proj {
 }
 
 /* ---------------- 미드폼 분석 ---------------- */
-function analyzeMid(M) {
-  const seqs = M.seqs(); let best = null, bestN = -1;
+function analyzeMid(M, pick) { // pick: 이 이름의 시퀀스를 본편으로 (기획쇼츠: 촬영 원본 시퀀스)
+  const seqs = M.seqs().filter(s => !pick || s.name === pick); let best = null, bestN = -1;
   // 본편 = 영상(또는 중첩 시퀀스) 클립이 가장 많은 시퀀스. 클립 수만 세면 자막만 잔뜩 든 시퀀스(가져온 자막 XML)를 고를 수 있다
   for (const s of seqs) { let n = 0, v = 0; for (const t of s.vtracks) for (const it of M.items(t)) { n++; const k = M.info(it).kind; if (k === 'video' || k === 'seq') v++; } const sc = v * 1e6 + n; if (sc > bestN) { bestN = sc; best = s; } }
   if (!best) throw new Error('미드폼 프로젝트에서 시퀀스를 찾지 못했습니다');
@@ -2258,14 +2295,18 @@ async function load(k, file) {
   try {
     const bytes = new Uint8Array(await file.arrayBuffer()); const P = await E.Proj.fromBytes(bytes, file.name);
     if (k === 'M' && KS()) {
-      st.M = null; const an = E.analyzeMid(P), vs = E.cutVoices(P, an.seq);
-      if (!vs.length) throw new Error('이 프로젝트에는 프리미어 받아쓰기가 없습니다. 프리미어에서 촬영 원본 시퀀스를 받아쓰기(텍스트 패널 → 받아쓰기)한 뒤 저장해서 넣어 주세요.');
-      const end = Math.max(0, ...an.seq.vtracks.concat(an.seq.atracks).flatMap(t => P.items(t).map(n => P.info(n).end)));
-      st.ks = { bytes, name: file.name, seq: an.seq.name, words: vs[vs.length - 1].words, end }; st.M = P; st.mBytes = bytes; st.an = an; st.tr = E.transcript(an);
+      st.M = null; $('btnTopics').hidden = true; const topics = ksTopics(P);
+      // 촬영 원본 시퀀스 = 주제별로 나눈 시퀀스가 아닌 것 중 받아쓰기 단어가 가장 많은 것 (주제 시퀀스가 있으면 그 시퀀스들이 쓰는 말을 가장 많이 담은 것)
+      let base = null; for (const s of P.seqs()) { if (topics.some(x => x.seq === s.name)) continue; const vs = E.cutVoices(P, s), v = vs[vs.length - 1]; if (!v) continue;
+        const sc = topics.length >= 2 ? v.words.filter(w => ksTopicAt(w.t, v.clips, topics)).length : v.words.length; if (!base || sc > base.sc) base = { s, v, sc }; }
+      if (!base) throw new Error(topics.length ? '주제별 시퀀스는 찾았지만 그 시퀀스들을 잘라 온 촬영 원본 전체 시퀀스(받아쓰기 한 것)가 없습니다. 원본 전체 시퀀스도 같은 프로젝트에 남겨 두고 저장해서 넣어 주세요.' : '이 프로젝트에는 프리미어 받아쓰기가 없습니다. 프리미어에서 촬영 원본 시퀀스를 받아쓰기(텍스트 패널 → 받아쓰기)한 뒤 저장해서 넣어 주세요.');
+      const an = E.analyzeMid(P, base.s.name), end = Math.max(0, ...an.seq.vtracks.concat(an.seq.atracks).flatMap(t => P.items(t).map(n => P.info(n).end)));
+      st.ks = { bytes, name: file.name, seq: an.seq.name, words: base.v.words, clips: base.v.clips, end, topics: topics.length >= 2 ? topics : null }; st.M = P; st.mBytes = bytes; st.an = an; st.tr = E.transcript(an);
+      if (st.ks.topics) $('name' + k).dataset.note = ` — 사람이 나눈 주제별 시퀀스 ${topics.length}개를 편으로 씁니다`;
     }
     else if (k === 'M') { st.M = P; st.mBytes = bytes; st.an = E.analyzeMid(P); st.tr = E.transcript(st.an); if (!st.an.captions.length) throw new Error('이 프로젝트에서 말자막을 찾지 못했습니다. 말자막이 들어간 완성본을 넣어 주세요.'); }
     else { st.S = P; st.sBytes = bytes; st.sh = E.analyzeShorts(P); }
-    $('name' + k).textContent = file.name; $('drop' + k).classList.add('ok');
+    $('name' + k).textContent = file.name + ($('name' + k).dataset.note || ''); delete $('name' + k).dataset.note; $('drop' + k).classList.add('ok');
   } catch (er) { $('name' + k).textContent = '다시 넣어 주세요'; $('drop' + k).classList.remove('ok'); if (k === 'M') st.M = null; else st.S = null; show('err1', er.message); }
   st.cands = []; renderCands(); ready();
 }
@@ -2335,7 +2376,7 @@ function scriptText(t0, t1) {
     $('dropM').querySelector('b').textContent = on ? '촬영 원본 프로젝트' : B0; $('nameM').textContent = on ? '받아쓰기까지 한 세로 촬영 원본 .prproj' : M0;
     if (on && !$('hasPlan').checked) { $('hasPlan').checked = true; $('dropPlan').hidden = false; }
     $('sumMode').checked = false; $('sumMode').disabled = on; $('nCand').disabled = on;
-    st.M = null; st.ks = null; st.cands = []; $('dropM').classList.remove('ok'); modeChanged(); renderCands(); ready(); };
+    st.M = null; st.ks = null; st.cands = []; $('btnTopics').hidden = true; $('dropM').classList.remove('ok'); modeChanged(); renderCands(); ready(); };
 }
 const planShorts = () => !st.plan ? '' : $('sumMode').checked ? `
 [기획안]은 촬영 전에 만든 구성안이다. 이번에는 영상 전체 요약이므로 기획안의 쇼츠 구성(쇼츠별 주제)은 따르지 말고, 영상에서 무엇이 핵심 내용인지 판단하는 참고로만 써라.
@@ -2537,7 +2578,7 @@ $('btnPaste').onclick = () => {
 $('btnFind').onclick = async () => {
   show('err3', ''); $('btnFind').disabled = true;
   try {
-    if (KS()) { if (!st.ks) throw new Error('받아쓰기 한 촬영 원본 프로젝트를 1번 왼쪽 칸에 넣어 주세요.'); if (!st.plan) throw new Error('기획쇼츠는 기획안(대본)이 있어야 편을 나눌 수 있습니다. 1번의 기획안 칸에 넣어 주세요.'); const j = await askClaude(promptSplit(), 'findState', 'split'); if (j) await applySplit(j); }
+    if (KS()) { if (!st.ks) throw new Error('받아쓰기 한 촬영 원본 프로젝트를 1번 왼쪽 칸에 넣어 주세요.'); if (!st.plan && !st.ks.topics) throw new Error('기획쇼츠는 기획안(대본)이 있거나, 주제별로 나눈 시퀀스(쇼츠01_…)가 프로젝트에 있어야 편을 나눌 수 있습니다. 1번의 기획안 칸에 넣어 주세요.'); const j = await askClaude(promptSplit(), 'findState', 'split'); if (j) await applySplit(j); }
     else { const j = await askClaude(promptAll(), 'findState', 'all'); if (j) applyCands(j); }
   }
   catch (er) { show('err3', '받지 못했습니다: ' + (er.message || er.code || er) + '\n다시 눌러 보세요. 계속 안 되면 후보 수를 줄여 보세요.'); }
@@ -2587,9 +2628,38 @@ ${learnedText('detail')}지킬 것: 의료 광고다. "100% 효과", "완치", "
   return p.slice(0, a) + extra + p.slice(b);
 }
 /* ---------- 기획쇼츠: 기획안 편마다 촬영 원본의 발화를 고르게 하고(NG·재촬영 빼기), 편마다 묶어 컷편집한 뒤 편 하나를 후보 하나로 ---------- */
-const ksUnits = () => E.cutRules(E.cutUnits(st.ks.words));
+/* 사람이 주제별로 나눠 둔 시퀀스("쇼츠01_공장형 피부", "01_원고01_…"): 각 시퀀스가 촬영 원본의 어느 구간(원본 파일 시간)을 쓰는지 */
+function ksTopics(P) {
+  const out = [];
+  for (const s of P.seqs()) {
+    const m = /(?:쇼츠|원고|shorts?)\s*_?\s*0*(\d{1,3})(?=$|[\s_\-.])[\s_\-.]*(.*)$/i.exec(s.name); if (!m || !+m[1]) continue;
+    const vs = E.cutVoices(P, s), v = vs[vs.length - 1]; if (!v || !v.words.length) continue;
+    out.push({ n: +m[1], seq: s.name, title: m[2].replace(/^(?:쇼츠|원고)\s*\d+[\s_\-.]*/, '').trim() || s.name, ranges: v.clips.map(c => ({ media: c.media, a: c.inPoint, b: c.inPoint + (c.end - c.start) * c.rate })) });
+  }
+  return out.sort((a, b) => a.n - b.n);
+}
+// 촬영 원본 시퀀스 시각 → 그 시각을 쓰는 주제 시퀀스 번호(1부터, 없으면 0)
+function ksTopicAt(t, clips = st.ks.clips, topics = st.ks.topics) {
+  const c = clips.find(x => t >= x.start && t < x.end); if (!c) return 0; const mt = c.inPoint + (t - c.start) * c.rate;
+  const k = topics.findIndex(p => p.ranges.some(r => r.media === c.media && mt >= r.a && mt < r.b)); return k + 1;
+}
+const ksUnits = () => { const U = E.cutRules(E.cutUnits(st.ks.words)); if (st.ks.topics) for (const u of U) u.topic = ksTopicAt((u.t0 + u.t1) / 2); return U; };
 function promptSplit() {
-  const U = ksUnits();
+  const U = ksUnits(), K = st.ks;
+  if (K.topics) return `너는 유튜브 기획쇼츠 컷편집자다. 아래 [발화]는 쇼츠 여러 편을 한 번에 찍은 촬영 원본 전체를 프리미어가 받아쓴 것이다(받아쓰기라 틀린 글자가 있다). 편은 사람이 이미 나눠 두었다: [편] 칸이 그 발화가 들어간 편 번호이고, 0은 어느 편에도 안 들어간 말이다.
+할 일: [편 목록]의 편마다, 그 편 번호가 붙은 발화 중 쇼츠 한 편으로 남길 발화 번호를 재생 순서대로 골라라.
+- 같은 문장을 여러 번 찍었으면(말실수 뒤 다시 찍기) 끝까지 제대로 말한 테이크 하나만 남겨라. 보통 마지막 테이크지만, 마지막이 중간에 끊겼으면 앞의 온전한 것을 골라라.
+- 말실수로 끊긴 말, "다시 할게요"·"한 번 더" 같은 촬영 지시, 스태프 말, 잡담은 넣지 마라.
+- 다른 편 번호나 0번이 붙은 발화는 넣지 마라. [규칙] 칸이 drop 인 것은 프로그램이 이미 뺀 것이다.
+- units 에서 [시작,끝]은 그 사이 발화를 모두 남긴다는 뜻이다. 사이에 뺄 발화가 있으면 나눠 적어라. 하나면 번호 하나만 써라.
+아래 모양의 JSON만 답하라. n은 [편 목록]의 편 번호다.
+{"shorts":[{"n":1,"title":"편 제목","units":[[12,18],20,[22,30]]}],"missing":[]}
+
+[편 목록]
+${K.topics.map((p, i) => `${i + 1}: ${p.title}`).join('\n')}
+${st.plan ? `\n[기획안]\n${st.plan.slice(0, 20000)}\n` : ''}
+[발화] 번호 | 편 | 시작초-끝초 | 규칙 | 말
+${U.map(u => `${u.i} | ${u.topic} | ${E.sec(u.t0)}-${E.sec(u.t1)} | ${u.by === 'rule' ? 'drop' : '-'} | ${u.text}`).join('\n')}`;
   return `너는 유튜브 기획쇼츠 컷편집자다. 아래 [발화]는 쇼츠 여러 편을 한 번에 찍은 촬영 원본 전체를 프리미어가 받아쓴 것이다(받아쓰기라 틀린 글자가 있다). [기획안]에는 편마다 제목과 원장이 말할 대본이 있다.
 할 일: 기획안의 편마다, 그 편 대본을 말한 발화를 찾아 쇼츠 한 편으로 남길 발화 번호를 재생 순서대로 골라라.
 - 같은 문장을 여러 번 찍었으면(말실수 뒤 다시 찍기) 끝까지 제대로 말한 테이크 하나만 남겨라. 보통 마지막 테이크지만, 마지막이 중간에 끊겼으면 앞의 온전한 것을 골라라.
@@ -2613,7 +2683,9 @@ async function applySplit(j) {
   const ids = v => { const out = []; for (const x of Array.isArray(v) ? v : [v]) { if (Array.isArray(x)) { const a = parseInt(x[0]), b = parseInt(x[x.length - 1]); if (isFinite(a) && isFinite(b) && Math.abs(b - a) < 400) for (let k = Math.min(a, b); k <= Math.max(a, b); k++) out.push(k); } else out.push(parseInt(x)); } return out; };
   for (const u of U) { u.ruled = u.by === 'rule'; u.d = 'drop'; u.grp = 0; }
   const shorts = [];
-  list.forEach((s, k) => { const g = k + 1; let n = 0; for (const i of ids(s.units)) { const u = U[i]; if (!u || u.grp || u.ruled) continue; u.d = 'keep'; u.grp = g; n++; } if (n) shorts.push({ g, n: s.n, title: String(s.title || '').trim() }); });
+  const TP = K.topics; // 사람이 나눈 편이 있으면 편 번호(n)로 맞추고, 그 편 발화만 받는다
+  list.forEach((s, k) => { const g = TP ? parseInt(s.n) : k + 1; if (TP && !TP[g - 1]) return; let n = 0; for (const i of ids(s.units)) { const u = U[i]; if (!u || u.grp || u.ruled || (TP && u.topic !== g)) continue; u.d = 'keep'; u.grp = g; n++; } if (n) shorts.push({ g, n: TP ? TP[g - 1].n : s.n, title: TP ? TP[g - 1].title : String(s.title || '').trim() }); });
+  if (TP) shorts.sort((a, b) => a.g - b.g);
   if (!shorts.length) throw new Error('기획안의 편을 촬영본에서 하나도 찾지 못했습니다.');
   const order = new Map(shorts.map((s, k) => [s.g, k]));
   const keep = E.cutKeep(U, 'normal', K.end).filter(r => order.has(r.grp)).sort((a, b) => order.get(a.grp) - order.get(b.grp) || a.t0 - b.t0);
@@ -2621,8 +2693,11 @@ async function applySplit(j) {
   for (let k = 1; k < keep.length; k++) if (keep[k].grp === keep[k - 1].grp && keep[k].t0 < keep[k - 1].t1) keep[k].t0 = keep[k - 1].t1;
   const P2 = await E.Proj.fromBytes(K.bytes, K.name), seq2 = P2.seqs().find(s => s.name === K.seq); if (!seq2) throw new Error('촬영 원본 시퀀스를 다시 찾지 못했습니다.');
   const r = E.buildCut(P2, seq2, keep), bytes = await P2.encode(), M = await E.Proj.fromBytes(bytes, K.name);
-  st.M = M; st.mBytes = bytes; st.an = E.analyzeMid(M); st.tr = E.transcript(st.an); st.cuts = null;
-  st.an.refLines = st.plan.split(/\n+/).map(s => s.trim()).filter(Boolean); // 말자막 받아쓰기를 바로잡을 근거 = 대본
+  st.M = M; st.mBytes = bytes; st.an = E.analyzeMid(M, K.seq); st.tr = E.transcript(st.an); st.cuts = null;
+  st.an.refLines = (st.plan || '').split(/\n+/).map(s => s.trim()).filter(Boolean); // 말자막 받아쓰기를 바로잡을 근거 = 대본
+  // 주제별 시퀀스 정리용: 편마다 원본에서 처음 남긴 말 ~ 마지막 남긴 말 (사이의 재촬영·NG도 그대로 둔 대략 나누기)
+  st.ksTopicCut = TP ? null : shorts.map(s => { const us = U.filter(u => u.grp === s.g); return { n: s.n, title: s.title, t0: Math.min(...us.map(u => u.t0)), t1: Math.max(...us.map(u => u.t1)) }; });
+  $('btnTopics').hidden = !st.ksTopicCut;
   st.ksCut = { bytes, total: r.total, n: r.segs.length };
   st.cands = shorts.map(s => { const sg = r.segs.filter(x => x.grp === s.g); if (!sg.length) return null; const a = sg[0].dst[0], b = sg[sg.length - 1].dst[1];
     return { type: '기획', open: '바로시작', name: `${s.n ? s.n + '편' : '편'}: ${s.title}`, planTitle: s.title, hook: '', reason: `원본에서 ${sg.length}조각을 이어 붙임 (원본 ${tc(sg[0].src[0] / T)}부터)`, tick: [[a, b]], sel: true, detail: null, lines: null }; }).filter(Boolean);
@@ -2632,6 +2707,25 @@ async function applySplit(j) {
   let k = 0; for (const c of st.cands) { $('buildState').textContent = `편마다 문구를 받는 중… ${++k}/${st.cands.length}`; await askDetail(c); }
   $('buildState').textContent = '';
 }
+/* 촬영 원본 + 편 나누기 결과 → 원본 시퀀스를 편마다 복제해 그 편 구간만 남긴 "쇼츠01_제목" 시퀀스들을 빈 하나에 모은 새 프로젝트 */
+async function buildTopicProject() {
+  const K = st.ks, P = await E.Proj.fromBytes(K.bytes, K.name), seq = P.seqs().find(s => s.name === K.seq); if (!seq) throw new Error('촬영 원본 시퀀스를 다시 찾지 못했습니다.');
+  const pad = T * 1, uids = [], names = [];
+  st.ksTopicCut.forEach((s, k) => {
+    const name = `쇼츠${String(k + 1).padStart(2, '0')}_${s.title.replace(/[\\/:*?"<>|]/g, ' ').trim()}`.slice(0, 80);
+    const d = P.dupSequence(seq, name); E.buildCut(P, d, [{ t0: Math.max(0, s.t0 - pad), t1: Math.min(K.end, s.t1 + pad) }]); uids.push(d.cpi); names.push(`${name} (${tc((s.t1 - s.t0) / T)})`);
+  });
+  P.addBin('01_촬영주제별_내용보기', uids);
+  return { bytes: await P.encode(), names };
+}
+$('btnTopics').onclick = async () => {
+  const b = $('btnTopics'); b.disabled = true; show('err3', '');
+  try { const r = await buildTopicProject(), d = new Date(), stamp = String(d.getFullYear()).slice(2) + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0');
+    const msg = await saveOut(r.bytes, st.ks.name.replace(/\.prproj$/i, '') + '_주제별정리_' + stamp + '.prproj', 'shorts-topics');
+    $('findState').textContent = `${msg} 빈 "01_촬영주제별_내용보기"에 시퀀스 ${r.names.length}개: ${r.names.join(', ')}`;
+  } catch (er) { show('err3', '정리 프로젝트를 만들지 못했습니다: ' + (er.message || er)); }
+  b.disabled = false;
+};
 function ensureLines(c) { if (!c.lines) { const r = E.spokenLines(st.M, st.an, c.tick); c.lines = r.lines; c.noTranscript = r.noTranscript; tidyLines(c); } }
 function applyCands(j) {
   const list = (j && j.candidates) || []; planMissing(j, 'err3'); if (!list.length) throw new Error('후보가 비어 있습니다');
@@ -2830,9 +2924,9 @@ function zipStore(name, data) {
   return new Blob([lh, nm, data, cd, nm, eo]);
 }
 function learnApi() { try { return window.parent !== window && window.parent.learnApi || null; } catch { return null; } }
-async function saveOut(bytes, name) {
+async function saveOut(bytes, name, tool = 'shorts') { // tool 이 학습 대상이 아니면(주제별 정리) 저장만 한다
   const LA = learnApi(); // 프로그램 안: 저장 창은 프로그램이 띄우고, 만든 내용을 학습용으로 기록해 둔다
-  if (LA && !window.__testSave) { const r = await LA.save({ tool: 'shorts', client: '공통', name, bytes, base: name.replace(/_\d{6}\.prproj$/i, ''), meta: st.saveMeta || null }); return r.canceled ? '저장을 취소했습니다. 버튼을 다시 누르면 다시 만듭니다.' : r.path + ' 에 저장했습니다. 프리미어에서 고쳐 저장하면 다음에 이 편집기를 열 때 고친 내용을 배웁니다.'; }
+  if (LA && !window.__testSave) { const r = await LA.save({ tool, client: '공통', name, bytes, base: name.replace(/_\d{6}\.prproj$/i, ''), meta: st.saveMeta || null }); return r.canceled ? '저장을 취소했습니다. 버튼을 다시 누르면 다시 만듭니다.' : r.path + ' 에 저장했습니다. 프리미어에서 고쳐 저장하면 다음에 이 편집기를 열 때 고친 내용을 배웁니다.'; }
   if (window.showSaveFilePicker) { try { const h = await window.showSaveFilePicker({ suggestedName: name, types: [{ description: 'Premiere Pro 프로젝트', accept: { 'application/octet-stream': ['.prproj'] } }] }); const w = await h.createWritable(); await w.write(bytes); await w.close(); return name + ' 로 저장했습니다.'; } catch (e) { if (e && e.name === 'AbortError') return '저장을 취소했습니다. 버튼을 다시 누르면 다시 만듭니다.'; } }
   if (st.save) { const zn = name.replace(/\.prproj$/i, '') + '.zip'; await st.save.save({ filename: zn, data: zipStore(name, bytes) }); return zn + ' 로 받았습니다. 압축을 풀면 ' + name + ' 이 나옵니다.'; }
   const a = el('a', { href: URL.createObjectURL(new Blob([bytes])), download: name }); document.body.append(a); a.click(); a.remove(); return name + ' 로 받았습니다.';
