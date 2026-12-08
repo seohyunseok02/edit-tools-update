@@ -629,7 +629,8 @@ function analyzeMid(M, pick) { // pick: 이 이름의 시퀀스를 본편으로 
   }
   captions.sort((a, b) => a.start - b.start); fx.sort((a, b) => a.start - b.start); inserts.sort((a, b) => a.start - b.start);
   const voice = [], sfx = [], bgm = [];
-  A.forEach(cl => { const isVoice = cl.length >= footage.length * 0.3 && cl.length >= 5; for (const c of cl) { const dur = c.end - c.start; if (dur > 60 * TICKS) { c.role = 'bgm'; bgm.push(c); } else if (isVoice) { c.role = 'voice'; voice.push(c); } else if (!/transition/i.test(c.name) && !c.name.startsWith('@')) { c.role = 'sfx'; sfx.push(c); } } });
+  // 받아쓰기 있는 목소리는 길어도(통짜 원본 한 조각) 배경음악이 아니다
+  A.forEach(cl => { const isVoice = cl.length >= footage.length * 0.3 && cl.length >= 5; for (const c of cl) { const dur = c.end - c.start; if (dur > 60 * TICKS && !(isVoice && c.masterUid && readTranscript(M, c.masterUid))) { c.role = 'bgm'; bgm.push(c); } else if (isVoice) { c.role = 'voice'; voice.push(c); } else if (!/transition/i.test(c.name) && !c.name.startsWith('@')) { c.role = 'sfx'; sfx.push(c); } } });
   const cams = [...new Set(footage.map(c => baseName(c.media)))];
   for (const c of fx) { const Lm = c.layers.filter(L => L.text).sort((a, b) => b.text.length - a.text.length)[0]; c.font = Lm ? Lm.font : ''; }
   let refLines = [];
@@ -675,8 +676,9 @@ function spokenWords(M, an, t0, t1) {
   for (const g of groups) {
     const out = []; let any = false;
     for (const c of g) { if (c.end <= t0 || c.start >= t1 || !c.masterUid) continue; const ws = readTranscript(M, c.masterUid); if (!ws) continue; any = true;
-      const a = Math.max(c.start, t0), b = Math.min(c.end, t1);
-      for (const w of ws) { const tt = c.start + (w.t - c.inPoint), mid = tt + w.d / 2; if (mid >= a && mid < b) out.push({ t: tt, e: tt + w.d, w: w.w }); } }
+      const a = Math.max(c.start, t0), b = Math.min(c.end, t1), cl = M.clipEl(c.node).clip, outN = cl && cl.getElementsByTagName('OutPoint')[0];
+      let r = outN && c.end > c.start ? (+outN.textContent - c.inPoint) / (c.end - c.start) : 1; if (!(r > 0.05 && r < 20)) r = 1; // 클립 속도(예: 102%): 소스 시간 → 타임라인 시간
+      for (const w of ws) { const tt = c.start + (w.t - c.inPoint) / r, mid = tt + w.d / r / 2; if (mid >= a && mid < b) out.push({ t: tt, e: tt + w.d / r, w: w.w }); } }
     if (any) return out.sort((a, z) => a.t - z.t);
   }
   return null;
@@ -2349,7 +2351,7 @@ function renderSetup() {
 }
 function saveProf() {
   const p = { camX: {}, factor: parseFloat($('factor').value) || 1.8, tpl: {} };
-  for (const cam of st.an.cams) { const v = parseFloat($('cam-' + cam).value); if (!isNaN(v)) p.camX[cam] = v; }
+  for (const cam of st.an.cams) { const e = $('cam-' + cam); const v = e ? parseFloat(e.value) : NaN; if (!isNaN(v)) p.camX[cam] = v; }
   for (const k of ['cap', 'emph', 'title']) { const v = $('tpl-' + k).value; if (v) p.tpl[k] = v; }
   st.prof = p; store.set(clientKey(), p);
 }
@@ -2632,7 +2634,7 @@ ${learnedText('detail')}지킬 것: 의료 광고다. "100% 효과", "완치", "
 function ksTopics(P) {
   const out = [];
   for (const s of P.seqs()) {
-    const m = /(?:쇼츠|원고|shorts?)\s*_?\s*0*(\d{1,3})(?=$|[\s_\-.])[\s_\-.]*(.*)$/i.exec(s.name); if (!m || !+m[1]) continue;
+    const m = /(?:쇼츠|원고|shorts?)\s*_?\s*0*(\d{1,3})(?=$|[\s_\-.])[\s_\-.]*(.*)$/i.exec(s.name) || /^0*(\d{1,3})[\s_\-.]+(.+)$/.exec(s.name); if (!m || !+m[1]) continue; // "쇼츠01_…", "01_원고01_…", "01_제목"
     const vs = E.cutVoices(P, s), v = vs[vs.length - 1]; if (!v || !v.words.length) continue;
     out.push({ n: +m[1], seq: s.name, title: m[2].replace(/^(?:쇼츠|원고)\s*\d+[\s_\-.]*/, '').trim() || s.name, ranges: v.clips.map(c => ({ media: c.media, a: c.inPoint, b: c.inPoint + (c.end - c.start) * c.rate })) });
   }
@@ -2699,6 +2701,7 @@ async function applySplit(j) {
   st.ksTopicCut = TP ? null : shorts.map(s => { const us = U.filter(u => u.grp === s.g); return { n: s.n, title: s.title, t0: Math.min(...us.map(u => u.t0)), t1: Math.max(...us.map(u => u.t1)) }; });
   $('btnTopics').hidden = !st.ksTopicCut;
   st.ksCut = { bytes, total: r.total, n: r.segs.length };
+  if (st.S) renderSetup(); // 통짜 원본(클립 하나)은 컷편집 뒤에야 카메라 트랙이 잡힌다 → 카메라 위치 칸을 다시 그린다
   st.cands = shorts.map(s => { const sg = r.segs.filter(x => x.grp === s.g); if (!sg.length) return null; const a = sg[0].dst[0], b = sg[sg.length - 1].dst[1];
     return { type: '기획', open: '바로시작', name: `${s.n ? s.n + '편' : '편'}: ${s.title}`, planTitle: s.title, hook: '', reason: `원본에서 ${sg.length}조각을 이어 붙임 (원본 ${tc(sg[0].src[0] / T)}부터)`, tick: [[a, b]], sel: true, detail: null, lines: null }; }).filter(Boolean);
   $('findState').textContent = `원본 ${tc(K.end / T)} → 기획쇼츠 ${st.cands.length}편, 컷 ${r.segs.length}개로 나눴습니다.`;
@@ -2954,7 +2957,7 @@ $('btnBuild').onclick = async () => {
     const msg = await saveOut(bytes, KS() && st.ks ? st.ks.name.replace(/\.prproj$/i, '') + '_기획쇼츠_자동편집_' + stamp + '.prproj' : st.S.name.replace(/\.prproj$/i, '') + '_자동쇼츠_' + stamp + '.prproj');
     if (KS()) lines.push('', '기획쇼츠: 편마다 NG·군더더기를 뺀 컷으로 만들었고, 쇼츠 디자인 프로젝트에 원래 있던 내용 뒤에 이어 붙였습니다.');
     lines.push('', msg, '프리미어에서 열어 위 위치로 가면 새 쇼츠가 있습니다.'); $('log').textContent = lines.join('\n'); $('buildState').textContent = `쇼츠 ${n}편을 만들었습니다.`;
-  } catch (er) { show('err4', '만들지 못했습니다: ' + (er.message || er.code || er)); $('buildState').textContent = ''; }
+  } catch (er) { window.__lastErr = er && er.stack; show('err4', '만들지 못했습니다: ' + (er.message || er.code || er)); $('buildState').textContent = ''; }
   $('btnBuild').disabled = !st.cands.some(c => c.sel && c.detail);
 };
 
