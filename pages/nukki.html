@@ -415,9 +415,13 @@ class Proj {
   }
   /* 시퀀스를 새 이름으로 통째로 복제(프로젝트 항목·트랙 포함). 트랙 아이템은 원본 것을 같이 가리키므로 곧바로 buildCut 으로 새로 깔아야 한다.
      프로젝트 창에는 아직 넣지 않는다(addBin 으로 넣는다). 돌려주는 값: seqs() 항목 + cpi(프로젝트 항목 UID) */
-  dupSequence(seq, name) {
+  /* 시퀀스의 프로젝트 창 항목(ClipProjectItem). 그 MasterClip 에 시퀀스 받아쓰기(텍스트 패널에서 시퀀스를 받아쓰기 한 것)가 붙는다 */
+  seqItem(seq) {
     const sUid = seq.node.getAttribute('ObjectUID'), refs = n => [...n.querySelectorAll('[ObjectRef],[ObjectURef]')].map(e => this.deref(e)).filter(Boolean);
-    const cpi = chs(this.root, 'ClipProjectItem').find(p => { const st = [this.deref(ch(p, 'MasterClip'))]; for (let d = 0; d < 4 && st.length; d++) { const nx = []; for (const n of st) { if (!n) continue; if (n.querySelector(`[ObjectURef="${sUid}"]`)) return true; nx.push(...refs(n).filter(x => !/Media$|ProjectItem$|TrackItem$/.test(x.tagName))); } st.splice(0, st.length, ...nx); } return false; });
+    return chs(this.root, 'ClipProjectItem').find(p => { const st = [this.deref(ch(p, 'MasterClip'))]; for (let d = 0; d < 4 && st.length; d++) { const nx = []; for (const n of st) { if (!n) continue; if (n.querySelector(`[ObjectURef="${sUid}"]`)) return true; nx.push(...refs(n).filter(x => !/Media$|ProjectItem$|TrackItem$/.test(x.tagName))); } st.splice(0, st.length, ...nx); } return false; }) || null;
+  }
+  dupSequence(seq, name) {
+    const cpi = this.seqItem(seq);
     if (!cpi) throw new Error('시퀀스의 프로젝트 항목을 찾지 못했습니다: ' + seq.name);
     const myMc = this.deref(ch(cpi, 'MasterClip')), STOP = /MediaSource$|^Media$|ProjectItem$|TrackItem$/, set = [], seen = new Set(), st = [cpi];
     while (st.length) {
@@ -1510,6 +1514,13 @@ function cutVoices(P, seq) {
     }
     if (any) out.push({ track: ti, name, words: words.sort((a, b) => a.t - b.t), clips });
   });
+  if (out.length) return out;
+  // 원본 클립이 아니라 시퀀스 자체를 받아쓰기 한 경우: 받아쓰기 시각이 곧 시퀀스 시각이다. 미리듣기용 클립은 클립이 가장 많은 오디오 트랙에서 가져온다
+  const cpi = P.seqItem(seq), mc = cpi && P.deref(ch(cpi, 'MasterClip')), ws = mc && readTranscript(P, mc.getAttribute('ObjectUID'));
+  if (!ws || !ws.length) return out;
+  let ti = 0, best = -1; seq.atracks.forEach((t, i) => { const n = P.items(t).length; if (n > best) { best = n; ti = i; } });
+  const clips = seq.atracks.length ? P.items(seq.atracks[ti]).map(node => { const c = P.info(node); return { start: c.start, end: c.end, inPoint: c.inPoint, rate: 1, media: c.media }; }) : [];
+  out.push({ track: ti, name: seq.name, words: ws.map(w => ({ t: w.t, e: w.t + w.d, w: w.w })).sort((a, b) => a.t - b.t), clips });
   return out;
 }
 /* 단어 → 발화 단위(대략 한 문장). 문장부호에서, 또는 긴 쉼(0.6초)에서 나눈다 */
