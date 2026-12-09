@@ -2307,8 +2307,21 @@ const DB = {
   open() { return new Promise((res, rej) => { const r = indexedDB.open('fx-editor', 1); r.onupgradeneeded = () => r.result.createObjectStore('clients', { keyPath: 'name' }); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); },
   async all() { try { const db = await this.open(); return await new Promise((res, rej) => { const q = db.transaction('clients').objectStore('clients').getAll(); q.onsuccess = () => res(q.result || []); q.onerror = () => rej(q.error); }); } catch { return []; } },
 };
+/* 팀 공유 폴더의 업체 목록(효과자막 탭이 fxclient 로 올린 것). 효과자막 탭을 이 PC에서 안 열었어도 보이게 이름만 먼저 읽고, 템플릿은 고를 때 받는다 */
+async function sharedClientNames() {
+  const LA = learnApi(); if (!LA) return [];
+  try { const idx = new Map(); for (const x of (await LA.load({ tool: 'fxclient', client: '공통' })).items || []) if (x && x.kind === 'index' && x.name && !(idx.get(x.name) && idx.get(x.name).at >= x.at)) idx.set(x.name, x);
+    return [...idx.values()].filter(x => !x.deleted).map(x => x.name); } catch { return []; }
+}
+async function sharedClient(name) {
+  const LA = learnApi(); if (!LA) return null;
+  try { const it = ((await LA.load({ tool: 'fxclient', client: name })).items || []).filter(i => i && i.kind === 'client' && i.data && i.data.name === name).sort((a, b) => b.at - a.at)[0]; const j = it && it.data; if (!j) return null;
+    return { name, tplName: j.tplName, tplBytes: j.tpl ? unb64(j.tpl) : null, shared: true }; } catch { return null; }
+}
+const unb64 = s => { const bin = atob(s), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; };
 async function loadClients() {
   st.clients = {}; for (const c of await DB.all()) if (c && c.name) st.clients[c.name] = c;
+  for (const n of await sharedClientNames()) if (!st.clients[n]) st.clients[n] = { name: n, pending: true };
   const sel = $('client'), names = Object.keys(st.clients).sort((a, b) => a.localeCompare(b, 'ko')); sel.textContent = '';
   if (!names.length) sel.append(el('option', { value: '', text: '등록된 업체 없음 — 효과자막 탭에서 등록' }));
   for (const n of names) sel.append(el('option', { value: n, text: n }));
@@ -2324,7 +2337,8 @@ async function setTemplate(bytes, name) {
     `템플릿 ${st.tplName}: ` + [t.sub ? `소제목 있음${t.sub.inline ? ' (번호가 문구 앞에 붙는 모양)' : t.sub.num >= 0 ? ' (번호 칸 따로)' : ''}` : '소제목 자막 못 찾음', t.trans ? `트랜지션 ${t.trans.v.name} ${(t.trans.dur / T).toFixed(2)}초${t.trans.a.length ? ' + 소리' : ''}` : '트랜지션 못 찾음'].join(' · ');
 }
 async function pickClient(name) {
-  st.cur = name; store.set('chapter-last', name); show('err1', ''); const c = st.clients[name];
+  st.cur = name; store.set('chapter-last', name); show('err1', ''); let c = st.clients[name];
+  if (c && (c.pending || !c.tplBytes)) { $('tplInfo').textContent = '팀 공유 폴더에서 업체 템플릿을 받는 중…'; const s = await sharedClient(name); if (s) { c = st.clients[name] = Object.assign({}, c, s, { pending: false }); } else if (c.pending) c.pending = false; if (st.cur !== name) return; }
   await setTemplate(c && c.tplBytes ? c.tplBytes : null, c && c.tplName);
   const all = store.get('chapter-style') || {}; st.style = all[clientKey(name)] || defStyle(); renderStyle();
   $('styleNote').textContent = all[clientKey(name)] ? (st.style.from || '이 업체에 저장된 값입니다.') : '아직 이 업체 값이 없어 기본값입니다. 이 업체의 완성된 본편을 "완성본에서 재기"로 넣으면 맞춰집니다.';

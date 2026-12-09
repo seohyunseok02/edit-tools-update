@@ -53,6 +53,8 @@ summary{cursor:pointer;color:var(--mute);font-size:13px}
 .cal .half{background:color-mix(in srgb,var(--accent) 35%,var(--bg));border-color:var(--accent)}
 .cal .today{outline:2px solid var(--good);outline-offset:-2px}
 .cal .gap{background:none;border:none}
+.cal .who{font-size:11px;line-height:1.25;color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cal .full .who{color:inherit;opacity:.85}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -75,10 +77,10 @@ summary{cursor:pointer;color:var(--mute);font-size:13px}
     </div>
     <div id="lvOut"></div>
     <h2 style="margin:20px 0 6px;font-size:16px">📅 연차 달력</h2>
-    <div class="calHead"><button type="button" id="calPrev" aria-label="이전 달">◀</button><b id="calTitle"></b><button type="button" id="calNext" aria-label="다음 달">▶</button><button type="button" id="calToday">오늘</button></div>
+    <div class="calHead"><button type="button" id="calPrev" aria-label="이전 달">◀</button><b id="calTitle"></b><button type="button" id="calNext" aria-label="다음 달">▶</button><button type="button" id="calToday">오늘</button><label style="flex-direction:row;align-items:center;gap:6px;margin-left:auto"><input type="checkbox" id="calShare" checked> 팀에 내 연차 보이기</label></div>
     <div id="cal" class="cal" role="grid"></div>
     <p class="note" id="calSum"></p>
-    <p class="note">평일을 누르면 연차(1일) → 반차(0.5일) → 지움 순서로 바뀝니다. 앞으로 쓸 날도 미리 찍어 두면 남은 연차에서 빠집니다. 빨간 날은 주말·공휴일이라 찍히지 않습니다. 찍은 날은 이 PC에만 저장합니다.</p>
+    <p class="note">평일을 누르면 연차(1일) → 반차(0.5일) → 지움 순서로 바뀝니다. 앞으로 쓸 날도 미리 찍어 두면 남은 연차에서 빠집니다. 빨간 날은 주말·공휴일이라 찍히지 않습니다. "팀에 내 연차 보이기"를 켜 두면 찍은 날짜(연차·반차)만 팀 공유 폴더에 올라가 팀원 달력에 이름이 보입니다. 남은 일수와 입사일은 올라가지 않습니다.</p>
     <p class="note">입사일 기준, 근로기준법 제60조로 계산합니다. 1년 미만은 한 달 개근마다 1일(최대 11일, 입사 1년이 되는 날까지 사용), 1년 이상은 그해 출근율 80% 이상이면 15일, 3년차부터 2년마다 1일씩 늘어 최대 25일입니다. 출근율 80%는 채웠다고 보고 계산합니다. 반차는 0.5로 넣으세요.</p>
   </section>
 
@@ -252,6 +254,17 @@ function drawLeave() {
 /* ---------- 연차 달력 ---------- */
 const calMarks = () => { try { return JSON.parse(localStorage.getItem('calc-leaveDays') || '{}'); } catch { return {}; } };
 let calMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
+/* 팀 연차: 각자 찍은 날짜만 팀 공유 폴더(leave/team)에 올리고, 팀원 것을 읽어 달력에 이름으로 보인다 */
+let team = [], teamAt = 0;
+async function teamLoad(force) {
+  const api = learn(); if (!api || (!force && Date.now() - teamAt < 60000)) return; teamAt = Date.now();
+  try { const b = await api.load({ tool: 'leave', client: 'team' }), me = hubName(); team = (b.items || []).filter(x => x && x.kind === 'leave' && x.name && x.days && !sameName(x.name, me)); } catch { team = []; }
+  drawCal();
+}
+async function teamShare() {
+  const api = learn(), me = hubName(); if (!api || !me) return;
+  const on = $('calShare').checked; try { await api.put({ tool: 'leave', client: 'team', rec: 'me', items: on ? [{ kind: 'leave', name: me, days: calMarks(), updated: Date.now() }] : [] }); } catch {}
+}
 function drawCal() {
   const y = calMonth.getFullYear(), m = calMonth.getMonth(), marks = calMarks(), todayK = iso(new Date()), first = new Date(y, m, 1).getDay(), n = new Date(y, m + 1, 0).getDate();
   $('calTitle').textContent = `${y}년 ${m + 1}월`;
@@ -259,13 +272,16 @@ function drawCal() {
   for (let d = 1; d <= n; d++) {
     const dt = new Date(y, m, d), k = iso(dt), holi = CALC.HOLI[k], off = !!holi || dt.getDay() === 0 || dt.getDay() === 6, v = +marks[k] || 0;
     const cls = [off ? 'off' : '', v === 1 ? 'full' : v === 0.5 ? 'half' : '', k === todayK ? 'today' : ''].filter(Boolean).join(' ');
-    h += `<button type="button" class="${cls}" data-k="${k}"${off ? ' disabled' : ''} aria-label="${m + 1}월 ${d}일${holi ? ' ' + holi : ''}${v ? (v === 1 ? ' 연차' : ' 반차') : ''}"><span class="d">${d}</span>${holi ? `<span class="tag">${holi}</span>` : ''}${v ? `<span class="tag">${v === 1 ? '연차' : '반차'}</span>` : ''}</button>`;
+    const others = off ? [] : team.filter(x => +x.days[k]).map(x => esc(x.name) + (+x.days[k] === 0.5 ? ' 반차' : ''));
+    h += `<button type="button" class="${cls}" data-k="${k}"${off ? ' disabled' : ''} aria-label="${m + 1}월 ${d}일${holi ? ' ' + holi : ''}${v ? (v === 1 ? ' 연차' : ' 반차') : ''}${others.length ? ' · 쉬는 사람 ' + others.join(', ') : ''}"${others.length ? ` title="${others.join(', ')}"` : ''}><span class="d">${d}</span>${holi ? `<span class="tag">${holi}</span>` : ''}${v ? `<span class="tag">내 ${v === 1 ? '연차' : '반차'}</span>` : ''}${others.slice(0, 2).map(o => `<span class="who">${o}</span>`).join('')}${others.length > 2 ? `<span class="who">외 ${others.length - 2}명</span>` : ''}</button>`;
   }
   $('cal').innerHTML = h;
-  $('cal').querySelectorAll('button[data-k]:not(:disabled)').forEach(b => b.onclick = () => { const mk = calMarks(), k = b.dataset.k, v = +mk[k] || 0; if (v === 0) mk[k] = 1; else if (v === 1) mk[k] = 0.5; else delete mk[k]; localStorage.setItem('calc-leaveDays', JSON.stringify(mk)); drawCal(); drawLeave(); });
+  $('cal').querySelectorAll('button[data-k]:not(:disabled)').forEach(b => b.onclick = () => { const mk = calMarks(), k = b.dataset.k, v = +mk[k] || 0; if (v === 0) mk[k] = 1; else if (v === 1) mk[k] = 0.5; else delete mk[k]; localStorage.setItem('calc-leaveDays', JSON.stringify(mk)); drawCal(); drawLeave(); teamShare(); });
 }
 $('calPrev').onclick = () => { calMonth = new Date(calMonth.getFullYear(), calMonth.getMonth() - 1, 1); drawCal(); };
 $('calNext').onclick = () => { calMonth = new Date(calMonth.getFullYear(), calMonth.getMonth() + 1, 1); drawCal(); };
+$('calShare').checked = localStorage.getItem('calc-leaveShare') !== 'off';
+$('calShare').onchange = () => { localStorage.setItem('calc-leaveShare', $('calShare').checked ? 'on' : 'off'); teamShare(); };
 $('calToday').onclick = () => { calMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1); drawCal(); };
 function rates() { const d = CALC.RATES[$('pyYr').value]; return { p: parseFloat($('rP').value) || d.p, h: parseFloat($('rH').value) || d.h, l: parseFloat($('rL').value) || d.l, e: parseFloat($('rE').value) || d.e }; }
 function fillRates() { const d = CALC.RATES[$('pyYr').value]; $('rP').value = d.p; $('rH').value = d.h; $('rL').value = +d.l.toFixed(2); $('rE').value = d.e; }
@@ -395,6 +411,7 @@ fillRates(); $('pyYr').addEventListener('change', () => { fillRates(); drawPay()
 ['pyYear', 'pySev', 'pyFree', 'pyFam', 'pyKid', 'rP', 'rH', 'rL', 'rE'].forEach(id => $(id).addEventListener('input', drawPay));
 ['svHire', 'svLast', 'svPay', 'svBonus', 'svLeave'].forEach(id => $(id).addEventListener('input', drawSev));
 drawCal(); drawLeave(); drawPay(); drawSev();
+setTimeout(() => { teamLoad(true); teamShare(); }, 0); setInterval(() => { if (!$('leave').hidden) teamLoad(); }, 60000);
 let saved = 'leave'; try { saved = localStorage.getItem('calc-tab') || 'leave'; } catch {}
 showTab(location.hash.slice(1) || saved); addEventListener('hashchange', () => showTab(location.hash.slice(1)));
 </script>
