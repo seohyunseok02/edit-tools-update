@@ -2,7 +2,7 @@
  {
   "path": "hub.html",
   "size": 109911,
-  "sha256": "4ed0c6df9e67d1b8f368a529fea43b00064288ddb4003afc45bb4dc7a691f9df"
+  "sha256": "06d2469c428aa22ac1009416c8f2eb8dc8fea89c62a1d0eb63a47161223aadd0"
  },
  {
   "path": "pages/calc.html",
@@ -26,8 +26,8 @@
  },
  {
   "path": "pages/fonts.html",
-  "size": 229804,
-  "sha256": "9742be04aeba2810b00926951304e2fc8b4b534ac969950b9be5cabd1dc31db8"
+  "size": 229741,
+  "sha256": "4beaf10957bd44e0b38b741515c0e7cdf00e063b8c681747eb732f7759d9efa6"
  },
  {
   "path": "pages/fx.html",
@@ -136,7 +136,7 @@
  },
  {
   "path": "version.json",
-  "size": 162,
-  "sha256": "4d9cc5a763645ad6e6156e4634a35d2fb3cadb3f7745b8c7eb05f958c23c50a8"
+  "size": 101,
+  "sha256": "dd08c851e01657272cff4e0b55a1c794b2a29179b6439055979bff98613916df"
  }
 ]
