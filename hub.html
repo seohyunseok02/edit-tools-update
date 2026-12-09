@@ -264,6 +264,15 @@ $('towerBtn').onclick = () => open('tower');
 // 게임 메뉴: 하나 고르거나 바깥을 누르면 닫는다
 document.querySelectorAll('details.dd .gameList button').forEach(b => b.addEventListener('click', () => b.closest('details').open = false));
 document.addEventListener('click', e => document.querySelectorAll('details.dd').forEach(d => { if (!d.contains(e.target)) d.open = false; }));
+window.hubMeName = () => auth.me && auth.me.name || ''; // 계산기 근무시간: 공유 폴더에서 내 기록 고르기
+/* 근무시간: 이 PC에 슬랙 키가 있으면 10분마다 숨은 계산기 창에서 읽어 팀 공유 폴더에 결과만 올린다 (키는 이 PC 밖으로 안 나감) */
+let wkFrame = null;
+async function wkTick() {
+  try { const c = JSON.parse(localStorage.getItem('work-cfg') || '{}'); if (!c.token || !window.learnApi) return;
+    if (!wkFrame) { wkFrame = document.createElement('iframe'); wkFrame.hidden = true; wkFrame.title = '근무시간 올리기'; wkFrame.src = 'pages/calc.html'; document.body.append(wkFrame); await new Promise(r => wkFrame.addEventListener('load', r, { once: true })); }
+    await wkFrame.contentWindow.wkSync(); } catch (e) {}
+}
+setTimeout(wkTick, 20000); setInterval(wkTick, 10 * 60000);
 $('tab-calc').hidden = true; // 계산기는 위쪽 🧮 메뉴로 연다
 document.querySelectorAll('[data-calc]').forEach(b => b.onclick = () => { open('calc'); frames.calc.src = 'pages/calc.html#' + b.dataset.calc; try { frames.calc.contentWindow.showTab(b.dataset.calc); } catch {} });
 $('tab-defense').hidden = true; // 풍선 막기는 위쪽 🐶 버튼으로 연다
@@ -717,7 +726,7 @@ function onFrameLoad(id) {
 }
 
 /* ================= 버전 · 업데이트 알림 · 학습 폴더 (예전 프로그램 틀에는 없을 수 있다) ================= */
-const VER_LABEL = 'ver.1209.180'; // 배포할 때 publish-update.js 가 "ver.월일.번호"로 채운다
+const VER_LABEL = 'ver.1209.182'; // 배포할 때 publish-update.js 가 "ver.월일.번호"로 채운다
 const ver = $('ver');
 if (window.appUpdate) {
   appUpdate.info().then(i => { ver.textContent = VER_LABEL.endsWith('.' + i.n) ? VER_LABEL : 'ver.' + i.n; }).catch(() => {});

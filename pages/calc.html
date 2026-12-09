@@ -231,7 +231,7 @@ const CALC = {
 
 /* ---------- 화면 ---------- */
 const TABS = ['leave', 'pay', 'sev', 'work'];
-function showTab(t) { if (!TABS.includes(t)) t = 'leave'; document.querySelectorAll('.tabs button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.t === t))); TABS.forEach(s => $(s).hidden = s !== t); try { localStorage.setItem('calc-tab', t); } catch {} }
+function showTab(t) { if (!TABS.includes(t)) t = 'leave'; document.querySelectorAll('.tabs button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.t === t))); TABS.forEach(s => $(s).hidden = s !== t); if (t === 'work' && !showTab.wk) { showTab.wk = 1; setTimeout(wkLoad, 0); } try { localStorage.setItem('calc-tab', t); } catch {} }
 document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => showTab(b.dataset.t));
 const keep = ids => { for (const id of ids) { try { const v = localStorage.getItem('calc-' + id); if (v != null) $(id).value = v; } catch {} $(id).addEventListener('input', () => { try { localStorage.setItem('calc-' + id, $(id).value); } catch {} }); } };
 const money = id => $(id).addEventListener('blur', () => { const v = num(id); $(id).value = v ? v.toLocaleString('ko-KR') : '0'; });
@@ -302,52 +302,91 @@ async function wkChannel() {
   let cursor = ''; do { const j = await sl('conversations.list', { types: 'public_channel', exclude_archived: 'true', limit: '200', cursor }); const hit = (j.channels || []).find(ch => /출근/.test(ch.name)); if (hit) { wk.set({ chan: hit.id }); return hit.id; } cursor = (j.response_metadata || {}).next_cursor || ''; } while (cursor);
   throw new Error(SLERR.channel_not_found);
 }
+async function wkFetch(monthStr, onlyPeople) { // 슬랙에서 한 달 읽기 → { me, names, users, people:{ uid: rows } }
+  const [y, mo] = monthStr.split('-').map(Number), from = new Date(y, mo - 1, 1), to = new Date(y, mo, 1);
+  const me = (await sl('auth.test', {})).user_id, chan = await wkChannel(), msgs = [];
+  let cursor = ''; do { const j = await sl('conversations.history', { channel: chan, oldest: String(from / 1000), latest: String(to / 1000), limit: '200', cursor }); msgs.push(...(j.messages || [])); cursor = (j.response_metadata || {}).next_cursor || ''; } while (cursor);
+  const ins = msgs.filter(m => !m.subtype && m.user && /출근/.test(m.text || '')).sort((a, b) => a.ts - b.ts);
+  const users = [...new Set(ins.map(m => m.user))], names = wk.get().names || {};
+  for (const u of users) if (!names[u]) try { const p = (await sl('users.info', { user: u })).user; names[u] = (p.profile && (p.profile.real_name || p.profile.display_name)) || p.real_name || p.name; } catch { names[u] = u; }
+  wk.set({ names, me });
+  const cache = JSON.parse(localStorage.getItem('work-replies') || '{}'), opt = { lunch: num('wkLunch'), std: num('wkStd') || 8 }, now = new Date(), people = {};
+  for (const u of users.filter(u => onlyPeople.includes(u))) {
+    const days = new Map(); for (const m of ins.filter(m => m.user === u)) { const k = iso(new Date(m.ts * 1000)); if (!days.has(k)) days.set(k, m); } // 하루 첫 "출근"
+    const rows = [];
+    for (const [k, m] of days) {
+      let out = null;
+      if (m.reply_count) { let rs = cache[m.ts]; if (!rs || iso(now) === k) { rs = ((await sl('conversations.replies', { channel: chan, ts: m.ts, limit: '50' })).messages || []).slice(1).map(r => ({ user: r.user, text: r.text, ts: r.ts })); cache[m.ts] = rs; }
+        const r = rs.find(r => r.user === u && /퇴근/.test(r.text || '')) || rs.find(r => r.user === u); if (r) out = { text: r.text, at: new Date(r.ts * 1000) }; }
+      if (!out) { const top = msgs.find(x => x.user === u && !/출근/.test(x.text || '') && /퇴근/.test(x.text || '') && iso(new Date(x.ts * 1000)) === k); if (top) out = { text: top.text, at: new Date(top.ts * 1000) }; }
+      const d = CALC.workDay({ text: m.text, at: new Date(m.ts * 1000) }, out, opt);
+      if (!out && k === iso(now)) d.note = 'now';
+      rows.push({ k, start: +d.start, end: d.end ? +d.end : 0, work: d.work, over: d.over, note: d.note });
+    }
+    people[u] = rows;
+  }
+  localStorage.setItem('work-replies', JSON.stringify(cache));
+  return { me, names, users, people, opt };
+}
+/* 한 사람 표. rows 의 시각은 ms 숫자 */
+function wkTable(title, rows, opt) {
+  const now = new Date();
+  rows = rows.map(r => { if (r.note !== 'now') return r; if (r.k !== iso(now)) return Object.assign({}, r, { note: 'no-out' }); const span = now - r.start; return Object.assign({}, r, { work: span - (span >= 5 * 3600000 ? opt.lunch * 60000 : 0) }); });
+  const done = rows.filter(r => !r.note), tot = done.reduce((s, r) => s + r.work, 0), over = done.reduce((s, r) => s + r.over, 0), miss = rows.filter(r => r.note === 'no-out' || r.note === 'bad').length, T = v => v ? hm(new Date(v)) : '';
+  return `<h2 style="margin:18px 0 4px">${title}</h2><div class="big">${dur(tot)} <small>${done.length}일 · 연장 ${dur(over)}${miss ? ` · <span class="warn">퇴근 기록 없는 날 ${miss}일</span>` : ''}</small></div>
+    <table><thead><tr><th>날짜</th><th>출근</th><th>퇴근</th><th>근무</th><th>연장</th></tr></thead><tbody>${rows.map(r => { const d = parseD(r.k);
+      return `<tr${r.note === 'now' ? ' class="now"' : ''}><td>${d.getMonth() + 1}/${d.getDate()} (${WD[d.getDay()]})</td><td class="num">${T(r.start)}</td><td class="num">${r.note === 'now' ? '근무 중' : r.note === 'no-out' ? '<span class="warn">퇴근 댓글 없음</span>' : r.note === 'bad' ? '<span class="warn">시각 확인</span>' : T(r.end)}</td><td class="num">${r.note === 'no-out' || r.note === 'bad' ? '' : dur(r.work)}</td><td class="num">${r.over ? '+' + dur(r.over) : ''}</td></tr>`; }).join('')}</tbody></table>`;
+}
+const learn = () => { try { return window.parent !== window && window.parent.learnApi || null; } catch { return null; } };
+const hubName = () => { try { return window.parent.hubMeName && window.parent.hubMeName() || ''; } catch { return ''; } };
+const sameName = (a, b) => { a = String(a || '').replace(/\s+/g, ''); b = String(b || '').replace(/\s+/g, ''); return !!a && !!b && (a === b || a.includes(b) || b.includes(a)); };
+/* 키가 있는 PC: 고른 사람들의 한 달 결과를 팀 공유 폴더에 올린다 (키는 올리지 않는다) */
+async function wkShare(monthStr, res) {
+  const api = learn(); if (!api) return false;
+  const items = Object.entries(res.people).map(([u, rows]) => ({ kind: 'work', name: res.names[u], rows, opt: res.opt, updated: Date.now() }));
+  await api.put({ tool: 'work', client: 'm' + monthStr.replace('-', ''), rec: 'w' + monthStr.replace('-', ''), items }); return true;
+}
+/* 키 없는 PC: 공유 폴더에서 내 이름 기록만 */
+async function wkFromShared(monthStr) {
+  const api = learn(), o = $('wkOut'); $('wkPeople').innerHTML = '';
+  if (!api) { o.innerHTML = '<p class="note">아래 "슬랙 연결"에 키를 넣어 주세요.</p>'; $('wkSet').open = true; return; }
+  const me = hubName(), b = await api.load({ tool: 'work', client: 'm' + monthStr.replace('-', '') }), all = (b.items || []).filter(x => x && x.kind === 'work');
+  const mine = all.filter(x => sameName(x.name, me)).sort((a, b) => b.updated - a.updated)[0];
+  if (!mine) { o.innerHTML = `<p class="note">${all.length ? `팀 공유 폴더에 ${esc(me || '이 사람')} 님의 이 달 기록이 아직 없습니다. 슬랙을 연결한 PC에서 "보는 사람"에 체크해야 올라옵니다.` : '팀 공유 폴더에 이 달 근무시간이 아직 올라오지 않았습니다. 슬랙을 연결한 PC에서 편집 도구 모음이 켜져 있어야 올라옵니다.'}</p>`; return; }
+  o.innerHTML = `<p class="note">슬랙을 연결한 PC가 ${new Date(mine.updated).toLocaleString('ko-KR')}에 올린 기록입니다.</p>` + wkTable(esc(mine.name), mine.rows, mine.opt || { lunch: 60, std: 8 });
+}
 async function wkLoad() {
   wk.set({ token: $('wkTok').value.trim() }); // 붙여넣고 바로 눌러도 저장
-  const o = $('wkOut'), btn = $('wkGo'); btn.disabled = true;
-  const tk = wk.get().token || ''; if (tk && !/^xox[pb]-/.test(tk)) { o.innerHTML = `<p class="warn">넣은 값이 키가 아닙니다 (${tk.length}글자). Basic Information 화면의 값(Verification Token, Client Secret 등)이 아니라, <b>OAuth &amp; Permissions</b> 화면의 <b>User OAuth Token</b>(xoxp-로 시작, 70글자 넘음)을 넣어 주세요. 이 값은 <b>Install to Workspace</b>를 해야 생깁니다.</p>`; $('wkSet').open = true; btn.disabled = false; return; } o.innerHTML = '<p class="note">슬랙에서 읽는 중…</p>';
+  const o = $('wkOut'), btn = $('wkGo'), month = $('wkMonth').value; btn.disabled = true;
   try {
-    const [y, mo] = ($('wkMonth').value || '').split('-').map(Number), from = new Date(y, mo - 1, 1), to = new Date(y, mo, 1);
-    const me = (await sl('auth.test', {})).user_id, chan = await wkChannel(), msgs = [];
-    let cursor = ''; do { const j = await sl('conversations.history', { channel: chan, oldest: String(from / 1000), latest: String(to / 1000), limit: '200', cursor }); msgs.push(...(j.messages || [])); cursor = (j.response_metadata || {}).next_cursor || ''; } while (cursor);
-    const ins = msgs.filter(m => !m.subtype && m.user && /출근/.test(m.text || '')).sort((a, b) => a.ts - b.ts);
-    const users = [...new Set(ins.map(m => m.user))], names = wk.get().names || {};
-    for (const u of users) if (!names[u]) try { const p = (await sl('users.info', { user: u })).user; names[u] = (p.profile && (p.profile.display_name || p.profile.real_name)) || p.real_name || p.name; } catch { names[u] = u; }
-    const cfg = wk.set({ names, me }), pick = new Set(cfg.people && cfg.people.length ? cfg.people : [me]);
-    $('wkPeople').innerHTML = '보는 사람: ' + users.sort((a, b) => (a === me ? -1 : b === me ? 1 : String(names[a]).localeCompare(names[b]))).map(u => `<label style="display:inline-flex;flex-direction:row;gap:4px;margin-right:10px"><input type="checkbox" data-u="${u}"${pick.has(u) ? ' checked' : ''}>${esc(names[u])}${u === me ? ' (나)' : ''}</label>`).join('');
+    const tk = wk.get().token || '';
+    if (!tk) { await wkFromShared(month); return; }
+    if (!/^xox[pb]-/.test(tk)) { o.innerHTML = `<p class="warn">넣은 값이 키가 아닙니다 (${tk.length}글자). Basic Information 화면의 값(Verification Token, Client Secret 등)이 아니라, <b>OAuth &amp; Permissions</b> 화면의 <b>User OAuth Token</b>(xoxp-로 시작, 70글자 넘음)을 넣어 주세요. 이 값은 <b>Install to Workspace</b>를 해야 생깁니다.</p>`; $('wkSet').open = true; return; }
+    o.innerHTML = '<p class="note">슬랙에서 읽는 중…</p>';
+    const c0 = wk.get(), me0 = c0.me, pick = c0.people && c0.people.length ? c0.people : null;
+    const res = await wkFetch(month, pick || [me0].filter(Boolean)), me = res.me, sel = pick || [me];
+    const final = sel.every(u => res.people[u] || !res.users.includes(u)) ? res : await wkFetch(month, sel); // 처음엔 내 아이디를 몰라 한 번 더
+    $('wkPeople').innerHTML = '보는 사람 (체크한 사람 기록은 팀 공유 폴더에 올라가 그 사람 PC에서 자기 것만 보입니다): ' + final.users.sort((a, b) => (a === me ? -1 : b === me ? 1 : String(final.names[a]).localeCompare(final.names[b]))).map(u => `<label style="display:inline-flex;flex-direction:row;gap:4px;margin-right:10px"><input type="checkbox" data-u="${u}"${sel.includes(u) ? ' checked' : ''}>${esc(final.names[u])}${u === me ? ' (나)' : ''}</label>`).join('');
     $('wkPeople').querySelectorAll('input').forEach(c => c.onchange = () => { wk.set({ people: [...$('wkPeople').querySelectorAll('input:checked')].map(x => x.dataset.u) }); wkLoad(); });
-    const cache = JSON.parse(localStorage.getItem('work-replies') || '{}'), opt = { lunch: num('wkLunch'), std: num('wkStd') || 8 }, now = new Date();
-    let html = '';
-    for (const u of [...pick].filter(u => users.includes(u))) {
-      const days = new Map();
-      for (const m of ins.filter(m => m.user === u)) { const at = new Date(m.ts * 1000), k = iso(at); if (!days.has(k)) days.set(k, m); } // 하루 첫 "출근"
-      const rows = [];
-      for (const [k, m] of days) {
-        let out = null;
-        if (m.reply_count) { let rs = cache[m.ts]; if (!rs || iso(new Date()) === k) { rs = ((await sl('conversations.replies', { channel: chan, ts: m.ts, limit: '50' })).messages || []).slice(1).map(r => ({ user: r.user, text: r.text, ts: r.ts })); cache[m.ts] = rs; }
-          const r = rs.find(r => r.user === u && /퇴근/.test(r.text || '')) || rs.find(r => r.user === u); if (r) out = { text: r.text, at: new Date(r.ts * 1000) }; }
-        if (!out) { const top = msgs.find(x => x.user === u && !/출근/.test(x.text || '') && /퇴근/.test(x.text || '') && iso(new Date(x.ts * 1000)) === k); if (top) out = { text: top.text, at: new Date(top.ts * 1000) }; }
-        const d = CALC.workDay({ text: m.text, at: new Date(m.ts * 1000) }, out, opt);
-        if (!out && k === iso(now)) { d.note = 'now'; const span = now - d.start; d.work = span - (span >= 5 * 3600000 ? opt.lunch * 60000 : 0); }
-        rows.push({ k, ...d });
-      }
-      const done = rows.filter(r => !r.note), tot = done.reduce((s, r) => s + r.work, 0), over = done.reduce((s, r) => s + r.over, 0), miss = rows.filter(r => r.note === 'no-out' || r.note === 'bad').length;
-      html += `<h2 style="margin:18px 0 4px">${esc(names[u])}${u === me ? ' (나)' : ''}</h2><div class="big">${dur(tot)} <small>${done.length}일 · 연장 ${dur(over)}${miss ? ` · <span class="warn">퇴근 기록 없는 날 ${miss}일</span>` : ''}</small></div>
-        <table><thead><tr><th>날짜</th><th>출근</th><th>퇴근</th><th>근무</th><th>연장</th></tr></thead><tbody>${rows.map(r => { const d = parseD(r.k);
-          return `<tr${r.note === 'now' ? ' class="now"' : ''}><td>${d.getMonth() + 1}/${d.getDate()} (${WD[d.getDay()]})</td><td class="num">${hm(r.start)}</td><td class="num">${r.note === 'now' ? '근무 중' : r.note === 'no-out' ? '<span class="warn">퇴근 댓글 없음</span>' : r.note === 'bad' ? '<span class="warn">시각 확인</span>' : hm(r.end)}</td><td class="num">${r.note === 'no-out' || r.note === 'bad' ? '' : dur(r.work)}</td><td class="num">${r.over ? '+' + dur(r.over) : ''}</td></tr>`; }).join('')}</tbody></table>`;
-    }
-    localStorage.setItem('work-replies', JSON.stringify(cache));
-    o.innerHTML = html || '<p class="note">이 달에 고른 사람의 출근 글이 없습니다.</p>';
+    o.innerHTML = sel.filter(u => final.people[u]).map(u => wkTable(esc(final.names[u]) + (u === me ? ' (나)' : ''), final.people[u], final.opt)).join('') || '<p class="note">이 달에 고른 사람의 출근 글이 없습니다.</p>';
+    if (await wkShare(month, final).catch(() => false)) o.insertAdjacentHTML('afterbegin', `<p class="note">체크한 ${sel.length}명의 기록을 팀 공유 폴더에 올렸습니다 (${new Date().toLocaleTimeString('ko-KR')}).</p>`);
   } catch (e) { o.innerHTML = '<p class="warn">불러오지 못했습니다: ' + esc(e.message) + '</p>'; if (/키/.test(e.message)) $('wkSet').open = true; }
-  btn.disabled = false;
+  finally { btn.disabled = false; }
+}
+/* 프로그램 틀이 몇 분마다 부른다: 키가 있으면 이번 달(초순이면 지난달도) 읽어 올리기만 */
+async function wkSync() {
+  const c = wk.get(); if (!c.token || !/^xox[pb]-/.test(c.token)) return 'no-token';
+  const sel = c.people && c.people.length ? c.people : [c.me].filter(Boolean); if (!sel.length) return 'no-people';
+  const d = new Date(), months = [iso(d).slice(0, 7)]; if (d.getDate() <= 5) months.push(iso(new Date(d.getFullYear(), d.getMonth() - 1, 1)).slice(0, 7));
+  for (const m of months) await wkShare(m, await wkFetch(m, sel));
+  return 'ok';
 }
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 $('wkMonth').value = iso(new Date()).slice(0, 7);
 $('wkTok').value = wk.get().token || ''; $('wkCh').value = wk.get().chanInput || '';
 $('wkTok').addEventListener('change', () => { wk.set({ token: $('wkTok').value.trim() }); });
 $('wkCh').addEventListener('change', () => { wk.set({ chanInput: $('wkCh').value.trim(), chan: '' }); });
-$('wkGo').onclick = wkLoad; $('wkMonth').addEventListener('change', () => { if (wk.get().token) wkLoad(); });
-if (!wk.get().token) $('wkSet').open = true;
+$('wkGo').onclick = wkLoad; $('wkMonth').addEventListener('change', wkLoad);
 const today = iso(new Date()); $('lvBase').value = today; $('svLast').value = today;
 keep(['lvHire', 'lvUsed', 'pyYear', 'pySev', 'pyFree', 'pyFam', 'pyKid', 'pyYr', 'svHire', 'svPay', 'svBonus', 'svLeave', 'wkLunch', 'wkStd']);
 ['pyYear', 'pyFree', 'svPay', 'svBonus', 'svLeave'].forEach(money);
