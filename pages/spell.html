@@ -86,10 +86,15 @@ details summary{cursor:pointer;color:var(--mute);font-size:13px}
       <div class="kv" style="margin-top:8px">
         <div class="row"><label for="fbSrc" style="flex:0 0 auto">누가 준 지적</label><select id="fbSrc"><option value="lead">팀장님</option><option value="client">업체</option></select><span class="note">프로젝트를 넣어 두면 지적한 자리를 찾아 3번 목록에도 올립니다.</span></div>
         <textarea id="fbIn" rows="5" placeholder="받은 지적을 그대로 붙여넣으세요. 시간코드가 없어도 됩니다.&#10;예) 00:00:38:06 안 넣느니만 못하죠&#10;예) 말자막 '요녀석'이 요 / 녀석으로 나뉘어 나와요"></textarea>
-        <div class="actions"><button class="pri" id="btnFb">지적 읽기</button><span class="note" id="fbState"></span></div>
+        <div class="actions"><button class="pri" id="btnFb">지적 읽기</button><button id="btnFbAll" title="지적을 읽어 자리를 찾은 것을 모두 고치고, 배우고, 고친 프로젝트 파일까지 한 번에 만듭니다. 지적으로 찾은 곳만 고칩니다.">읽고 바로 고친 프로젝트 받기</button><span class="note" id="fbState"></span></div>
         <div id="fbList" style="display:flex;flex-direction:column;gap:6px"></div>
-        <div class="actions" id="fbSaveRow" hidden><button class="pri" id="btnFbSave">체크한 것 배우기</button><span class="note" id="fbSaveState"></span></div>
+        <div class="actions" id="fbSaveRow" hidden><button class="pri" id="btnFbSave">체크한 것 고치기 + 배우기</button><span class="note" id="fbSaveState"></span></div>
       </div>
+    </details>
+    <details id="finalBox" hidden><summary id="finalSum">납품 전 최종 점검</summary>
+      <p class="note">AI 없이 프로젝트만 보고 바로 찾는 실수들입니다: 남은 견본 글자, 빈 글자, 이 PC에 없는 글꼴, 검은 화면, 깜빡이는·너무 긴 말자막, 소제목 번호. 맞춤법은 2번에서 검사합니다.</p>
+      <div id="finalList" class="all"></div>
+      <div class="actions"><button id="btnFinalCopy">점검 결과 복사</button><span class="note" id="finalState"></span></div>
     </details>
     <div class="msg" id="err1" hidden></div>
   </section>
@@ -483,6 +488,42 @@ class Proj {
     const e = this.doc.createElement('Item'); e.setAttribute('Index', String(chs(items, 'Item').length)); e.setAttribute('ObjectURef', u);
     items.appendChild(this.doc.createTextNode('\t')); items.appendChild(e); items.appendChild(this.doc.createTextNode('\n\t\t\t'));
   }
+  /* 시퀀스를 새 이름으로 통째로 복제(프로젝트 항목·트랙 포함). 트랙 아이템은 원본 것을 같이 가리키므로 곧바로 buildCut 으로 새로 깔아야 한다.
+     프로젝트 창에는 아직 넣지 않는다(addBin 으로 넣는다). 돌려주는 값: seqs() 항목 + cpi(프로젝트 항목 UID) */
+  dupSequence(seq, name) {
+    const sUid = seq.node.getAttribute('ObjectUID'), refs = n => [...n.querySelectorAll('[ObjectRef],[ObjectURef]')].map(e => this.deref(e)).filter(Boolean);
+    const cpi = chs(this.root, 'ClipProjectItem').find(p => { const st = [this.deref(ch(p, 'MasterClip'))]; for (let d = 0; d < 4 && st.length; d++) { const nx = []; for (const n of st) { if (!n) continue; if (n.querySelector(`[ObjectURef="${sUid}"]`)) return true; nx.push(...refs(n).filter(x => !/Media$|ProjectItem$|TrackItem$/.test(x.tagName))); } st.splice(0, st.length, ...nx); } return false; });
+    if (!cpi) throw new Error('시퀀스의 프로젝트 항목을 찾지 못했습니다: ' + seq.name);
+    const myMc = this.deref(ch(cpi, 'MasterClip')), STOP = /MediaSource$|^Media$|ProjectItem$|TrackItem$/, set = [], seen = new Set(), st = [cpi];
+    while (st.length) {
+      const n = st.pop(); if (seen.has(n)) continue; seen.add(n);
+      if (n !== cpi && (STOP.test(n.tagName) || (n.tagName === 'Sequence' && n !== seq.node) || (n.tagName === 'MasterClip' && n !== myMc))) continue;
+      set.push(n); st.push(...refs(n));
+    }
+    const idm = new Map(), um = new Map();
+    for (const n of set) { const id = n.getAttribute('ObjectID'), u = n.getAttribute('ObjectUID'); if (id) idm.set(id, String(++this.maxId)); if (u) um.set(u, crypto.randomUUID()); }
+    const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, made = new Map();
+    for (const n of set) {
+      const c = n.cloneNode(true), id = n.getAttribute('ObjectID'), u = n.getAttribute('ObjectUID');
+      if (id) c.setAttribute('ObjectID', idm.get(id)); if (u) c.setAttribute('ObjectUID', um.get(u));
+      for (const r of c.querySelectorAll('[ObjectRef]')) { const x = idm.get(r.getAttribute('ObjectRef')); if (x) r.setAttribute('ObjectRef', x); }
+      for (const r of c.querySelectorAll('[ObjectURef]')) { const x = um.get(r.getAttribute('ObjectURef')); if (x) r.setAttribute('ObjectURef', x); }
+      for (const e of c.querySelectorAll('ID,ClipID')) if (UUID.test(e.textContent.trim())) e.textContent = crypto.randomUUID(); // 트랙·클립 고유 번호
+      this._append(c); this._fixHashes(c, null); made.set(n, c);
+    }
+    const nseq = made.get(seq.node), ncpi = made.get(cpi);
+    for (const c of made.values()) for (const e of c.getElementsByTagName('Name')) if (e.textContent === seq.name) e.textContent = name; // 시퀀스·프로젝트 항목·마스터클립 이름 (프로젝트 창은 마스터클립 이름을 보인다)
+    return Object.assign(this.seqs().find(s => s.node === nseq), { cpi: ncpi.getAttribute('ObjectUID') });
+  }
+  /* 프로젝트 창 맨 위에 빈(폴더)을 만들고 항목(UID)들을 넣는다 */
+  addBin(name, uids) {
+    const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;'), u = crypto.randomUUID();
+    const x = new DOMParser().parseFromString(`<BinProjectItem ObjectUID="${u}" ClassID="dbfd6653-24da-480e-a35e-ba45e9504e4b" Version="1"><ProjectItem Version="1"><Node Version="1"><Properties Version="1"/></Node><Name>${esc(name)}</Name></ProjectItem><ProjectItemContainer Version="1"><Items Version="1">${uids.map((v, i) => `<Item Index="${i}" ObjectURef="${v}"/>`).join('')}</Items></ProjectItemContainer></BinProjectItem>`, 'application/xml').documentElement;
+    this._append(this.doc.importNode(x, true));
+    const items = ch(chs(this.root, 'RootProjectItem')[0], 'ProjectItemContainer', 'Items'); if (!items) throw new Error('프로젝트 창 목록을 찾지 못했습니다');
+    const e = this.doc.createElement('Item'); e.setAttribute('Index', String(chs(items, 'Item').length)); e.setAttribute('ObjectURef', u); items.appendChild(e);
+    return u;
+  }
   setTimes(ti, start, end, inPoint) {
     const t = ch(ti, 'ClipTrackItem', 'TrackItem'); let st = ch(t, 'Start'); const en = ch(t, 'End');
     if (start) { if (!st) { st = this.doc.createElement('Start'); t.insertBefore(st, en); t.insertBefore(this.doc.createTextNode('\n\t\t\t\t'), en); } st.textContent = String(start); }
@@ -550,8 +591,8 @@ class Proj {
 }
 
 /* ---------------- 미드폼 분석 ---------------- */
-function analyzeMid(M) {
-  const seqs = M.seqs(); let best = null, bestN = -1;
+function analyzeMid(M, pick) { // pick: 이 이름의 시퀀스를 본편으로 (기획쇼츠: 촬영 원본 시퀀스)
+  const seqs = M.seqs().filter(s => !pick || s.name === pick); let best = null, bestN = -1;
   // 본편 = 영상(또는 중첩 시퀀스) 클립이 가장 많은 시퀀스. 클립 수만 세면 자막만 잔뜩 든 시퀀스(가져온 자막 XML)를 고를 수 있다
   for (const s of seqs) { let n = 0, v = 0; for (const t of s.vtracks) for (const it of M.items(t)) { n++; const k = M.info(it).kind; if (k === 'video' || k === 'seq') v++; } const sc = v * 1e6 + n; if (sc > bestN) { bestN = sc; best = s; } }
   if (!best) throw new Error('미드폼 프로젝트에서 시퀀스를 찾지 못했습니다');
@@ -575,7 +616,8 @@ function analyzeMid(M) {
   }
   captions.sort((a, b) => a.start - b.start); fx.sort((a, b) => a.start - b.start); inserts.sort((a, b) => a.start - b.start);
   const voice = [], sfx = [], bgm = [];
-  A.forEach(cl => { const isVoice = cl.length >= footage.length * 0.3 && cl.length >= 5; for (const c of cl) { const dur = c.end - c.start; if (dur > 60 * TICKS) { c.role = 'bgm'; bgm.push(c); } else if (isVoice) { c.role = 'voice'; voice.push(c); } else if (!/transition/i.test(c.name) && !c.name.startsWith('@')) { c.role = 'sfx'; sfx.push(c); } } });
+  // 받아쓰기 있는 목소리는 길어도(통짜 원본 한 조각) 배경음악이 아니다
+  A.forEach(cl => { const isVoice = cl.length >= footage.length * 0.3 && cl.length >= 5; for (const c of cl) { const dur = c.end - c.start; if (dur > 60 * TICKS && !(isVoice && c.masterUid && readTranscript(M, c.masterUid))) { c.role = 'bgm'; bgm.push(c); } else if (isVoice) { c.role = 'voice'; voice.push(c); } else if (!/transition/i.test(c.name) && !c.name.startsWith('@')) { c.role = 'sfx'; sfx.push(c); } } });
   const cams = [...new Set(footage.map(c => baseName(c.media)))];
   for (const c of fx) { const Lm = c.layers.filter(L => L.text).sort((a, b) => b.text.length - a.text.length)[0]; c.font = Lm ? Lm.font : ''; }
   let refLines = [];
@@ -621,8 +663,9 @@ function spokenWords(M, an, t0, t1) {
   for (const g of groups) {
     const out = []; let any = false;
     for (const c of g) { if (c.end <= t0 || c.start >= t1 || !c.masterUid) continue; const ws = readTranscript(M, c.masterUid); if (!ws) continue; any = true;
-      const a = Math.max(c.start, t0), b = Math.min(c.end, t1);
-      for (const w of ws) { const tt = c.start + (w.t - c.inPoint), mid = tt + w.d / 2; if (mid >= a && mid < b) out.push({ t: tt, e: tt + w.d, w: w.w }); } }
+      const a = Math.max(c.start, t0), b = Math.min(c.end, t1), cl = M.clipEl(c.node).clip, outN = cl && cl.getElementsByTagName('OutPoint')[0];
+      let r = outN && c.end > c.start ? (+outN.textContent - c.inPoint) / (c.end - c.start) : 1; if (!(r > 0.05 && r < 20)) r = 1; // 클립 속도(예: 102%): 소스 시간 → 타임라인 시간
+      for (const w of ws) { const tt = c.start + (w.t - c.inPoint) / r, mid = tt + w.d / r / 2; if (mid >= a && mid < b) out.push({ t: tt, e: tt + w.d / r, w: w.w }); } }
     if (any) return out.sort((a, z) => a.t - z.t);
   }
   return null;
@@ -801,8 +844,8 @@ function buildShort(M, S, an, sh, plan, opt) {
   const bring = (c, p) => { const n = S.importClip(M, c.node); S.setTimes(n, p.ds, p.de, Math.round(c.inPoint + (p.a - c.start))); return n; };
 
   // 새로 만든 강조 자막(sfx 칸이 있는 것)이 떠 있는 동안은 효과자막 편집기처럼 영상을 키운다. 본편 효과자막 자리는 본편에서 이미 키워져 있다
-  const bumpWins = (plan.emph || []).filter(e => e.sfx != null).map(e => [e.t0, e.t1]);
-  if (plan.hook && plan.hook.sfx != null && plan.hook.style !== 'none') bumpWins.push([ranges[0][0], ranges[0][0] + hookLen(ranges, plan.hook)]);
+  const bumpWins = (plan.emph || []).filter(e => e.fresh).map(e => [e.t0, e.t1]);
+  if (plan.hook && plan.hook.fresh && plan.hook.style !== 'none') bumpWins.push([ranges[0][0], ranges[0][0] + hookLen(ranges, plan.hook)]);
   const bump = opt.bump == null ? 10 : +opt.bump;
   // 1) 촬영 영상 + 목소리
   for (const c of an.footage) for (const p of pieces(c.start, c.end)) {
@@ -811,7 +854,9 @@ function buildShort(M, S, an, sh, plan, opt) {
     if (m && bump && bumpWins.some(w => Math.min(w[1], p.b) - Math.max(w[0], p.a) >= (p.b - p.a) * 0.5)) addToParam(m.scale, bump);
     put(vAdd, an.camTracks.indexOf(c.track), n);
   }
-  for (const c of an.voice.concat(an.sfx)) for (const p of pieces(c.start, c.end)) put(aAdd, c.track, bring(c, p));
+  // 효과음: 쇼츠 디자인 프로젝트에 효과음 모음이 있으면 본편 효과음은 가져오지 않고 강조 자막마다 모음에서 골라 깐다(5-2). 없으면 예전처럼 본편 것을 옮긴다
+  const ownSfx = !!(sh.sfxCats && sh.sfxCats.length), mainSfx = ownSfx ? [] : an.sfx;
+  for (const c of an.voice.concat(mainSfx)) for (const p of pieces(c.start, c.end)) put(aAdd, c.track, bring(c, p));
   // 2) 음악: 쇼츠 길이만큼
   const music = an.bgm.find(c => c.start < ranges[0][1] && c.end > ranges[0][0]) || an.bgm[0];
   if (music) { try { const n = S.importClip(M, music.node); S.setTimes(n, T0, Tend, music.inPoint); put(aAdd, music.track, n); } catch (e) { warn('음악을 옮기지 못했습니다: ' + e.message); } }
@@ -860,11 +905,11 @@ function buildShort(M, S, an, sh, plan, opt) {
       vAdd[L.emoji].push(g);
     }
   }
-  // 5-2) 효과음: 본편에 효과가 없어 새로 만든 강조 자막(sfx = 분류 이름)에만, 쇼츠 디자인 프로젝트의 효과음 모음에서 골라 깐다
+  // 5-2) 효과음: sfx(분류 이름)가 붙은 강조 자막·맨 앞 문구에, 쇼츠 디자인 프로젝트의 효과음 모음에서 골라 깐다
   const wantSfx = emph.filter(e => e.sfx && e.de - e.ds >= fr), cats = sh.sfxCats || [];
   if (wantSfx.length && !cats.length) warn('쇼츠 디자인 프로젝트에서 효과음 모음(POP 같은 이름표 아래 깔린 효과음)을 찾지 못해 효과음 없이 강조 자막만 넣었습니다.');
   else if (wantSfx.length) {
-    const busy = new Set(an.voice.concat(an.bgm, an.sfx).map(c => c.track)), free = at.map((t, i) => i).filter(i => !busy.has(i));
+    const busy = new Set(an.voice.concat(an.bgm, mainSfx).map(c => c.track)), free = at.map((t, i) => i).filter(i => !busy.has(i));
     const lanes = free.length ? free : [...new Set(an.sfx.map(c => c.track))];
     if (!lanes.length) warn('쇼츠 시퀀스에 효과음을 놓을 빈 오디오 트랙이 없어 효과음을 넣지 못했습니다. 쇼츠 디자인 프로젝트에 오디오 트랙을 하나 더 만들어 주세요.');
     const key = x => String(x).replace(/\s/g, '').toUpperCase(), turn = {};
@@ -977,6 +1022,22 @@ function addVideoTrack(P, seqNode) {
   const e = P.doc.createElement('Track'); e.setAttribute('Index', String(idx)); e.setAttribute('ObjectURef', uid); list.appendChild(P.doc.createTextNode('\t')); list.appendChild(e); list.appendChild(P.doc.createTextNode('\n\t\t\t'));
   if (nextEl) nextEl.textContent = String(id + 1);
   return n;
+}
+/* 시퀀스 마커 달기 (프리미어 저장 모양: 시퀀스 MarkerOwner → Markers 목록 → Marker{DVAMarker JSON}). 글은 mName에 넣는다(타임라인·마커 창에 바로 보임) */
+function addMarker(P, seqNode, ticks, name) {
+  let owner = P.deref(ch(seqNode, 'MarkerOwner', 'Markers'));
+  if (!owner) { // 마커 자리가 없는 시퀀스도 있다 → 프리미어가 빈 시퀀스에 쓰는 모양 그대로 만든다
+    const mk = (tag, attrs, text) => { const e = P.doc.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text != null) e.textContent = text; return e; }, Z = '00000000-0000-0000-0000-000000000000';
+    owner = mk('Markers', { ObjectID: String(++P.maxId), ClassID: 'bee50706-b524-416c-9f03-b596ce5f6866', Version: '4' }); owner.append(mk('ByGUID', {}, 'byGUID'), mk('LastMetadataState', {}, Z), mk('LastContentState', {}, Z)); P._append(owner);
+    let mo = ch(seqNode, 'MarkerOwner'); if (!mo) { mo = mk('MarkerOwner', { Version: '1' }); const nd = ch(seqNode, 'Node'); seqNode.insertBefore(mo, nd ? nd.nextElementSibling : seqNode.firstElementChild); }
+    for (const old of chs(mo, 'Markers')) mo.removeChild(old); mo.appendChild(mk('Markers', { ObjectRef: owner.getAttribute('ObjectID') }));
+  }
+  let list = ch(owner, 'Markers'); if (!list) { list = P.doc.createElement('Markers'); list.setAttribute('Version', '1'); owner.insertBefore(list, owner.firstElementChild); }
+  const id = crypto.randomUUID(), m = P.doc.createElement('Marker'); m.setAttribute('ObjectID', String(++P.maxId)); m.setAttribute('ClassID', 'a45508e0-3ff7-4d04-90a7-2e0dfff4c910'); m.setAttribute('Version', '3');
+  const d = P.doc.createElement('DVAMarker'); d.textContent = JSON.stringify({ DVAMarker: { mMarkerID: id, mName: String(name), mStartTime: { ticks: Math.max(0, Math.round(ticks)) }, mType: 'Comment' } }); m.appendChild(d); P._append(m);
+  const e = P.doc.createElement('Marker'); e.setAttribute('Version', '1'); e.setAttribute('Index', String(chs(list, 'Marker').length));
+  const f = P.doc.createElement('First'); f.textContent = id; const s = P.doc.createElement('Second'); s.setAttribute('ObjectRef', m.getAttribute('ObjectID')); e.appendChild(f); e.appendChild(s); list.appendChild(e);
+  return id;
 }
 /* 클립을 지우지 않고 꺼 둔다 (프리미어의 "사용" 해제와 같다) */
 function muteClip(P, ti) { const c = ch(ti, 'ClipTrackItem'); if (!c) return; let m = ch(c, 'IsMuted'); if (!m) { m = P.doc.createElement('IsMuted'); c.appendChild(P.doc.createTextNode('\t')); c.appendChild(m); c.appendChild(P.doc.createTextNode('\n\t\t')); } m.textContent = 'true'; }
@@ -1471,7 +1532,7 @@ function gptSetup(doc) {
    keep = [{t0,t1}] (원본 시퀀스 틱, 시간 순서). 클립의 이펙트·볼륨은 복제본에 그대로 따라간다. 원래 클립은 트랙에서 빼기만 한다(파일에는 남음). */
 function buildCut(P, seq, keep) {
   const fr = seq.frame, snap = t => Math.round(t / fr) * fr, segs = []; let cur = 0;
-  for (const r of keep) { const a = snap(Math.min(r.t0, r.t1)), b = snap(Math.max(r.t0, r.t1)); if (b - a < fr) continue; segs.push({ a, b, d: cur, len: b - a }); cur += b - a; } // keep 순서 = 편집본 순서 (특이사항으로 구간을 옮기면 원본 순서와 다르다)
+  for (const r of keep) { const a = snap(Math.min(r.t0, r.t1)), b = snap(Math.max(r.t0, r.t1)); if (b - a < fr) continue; if (r.gap && segs.length) cur += snap(r.gap); segs.push({ a, b, d: cur, len: b - a, grp: r.grp }); cur += b - a; } // keep 순서 = 편집본 순서 (특이사항으로 구간을 옮기면 원본 순서와 다르다). gap: 앞에 비워 둘 시간(기획쇼츠 편 사이)
   if (!segs.length) throw new Error('남길 구간이 없습니다');
   { const s = segs.slice().sort((x, y) => x.a - y.a); for (let k = 1; k < s.length; k++) if (s[k].a < s[k - 1].b) throw new Error('남길 구간이 겹칩니다'); }
   const tracks = seq.vtracks.map(t => ({ t, audio: false })).concat(seq.atracks.map(t => ({ t, audio: true }))), log = []; let nV = 0, nA = 0;
@@ -1498,7 +1559,7 @@ function buildCut(P, seq, keep) {
   const props = ch(seq.node, 'Node', 'Properties');
   for (const k of ['MZ.WorkOutPoint', 'Monitor.ProgramZoomOut']) { const e = ch(props, k); if (e) e.textContent = String(cur); }
   const wi = ch(props, 'MZ.WorkInPoint'); if (wi) wi.textContent = '0';
-  return { segs: segs.map(g => ({ src: [g.a, g.b], dst: [g.d, g.d + g.len] })), total: cur, video: nV, audio: nA, log: [...new Set(log)] };
+  return { segs: segs.map(g => ({ src: [g.a, g.b], dst: [g.d, g.d + g.len], grp: g.grp })), total: cur, video: nV, audio: nA, log: [...new Set(log)] };
 }
 
 /* ================= 컷편집 분석: 프리미어 받아쓰기 단어 → 발화 단위 → 규칙 판단 → 남길 구간 =================
@@ -1695,7 +1756,8 @@ function readTransStyle(P) {
   // 늘린 구간에는 오디오 클립도 같이 늘어나 클립 끝으로는 0으로 잰다: 받아쓰기가 있으면 말 끝·시작에서 재고, 보통 컷의 빈틈만큼 뺀다
   const words = (cutVoices(P, an.seq).sort((a, b) => b.words.length - a.words.length)[0] || { words: [] }).words;
   if (words.length > 50) {
-    const gap = (E0, S0) => { const pw = words.filter(w => w.e <= E0 + fr && w.e > E0 - 4 * TICKS), nw = words.filter(w => w.t >= S0 - fr && w.t < S0 + 4 * TICKS); return [pw.length ? E0 - Math.max(...pw.map(w => w.e)) : null, nw.length ? Math.min(...nw.map(w => w.t)) - S0 : null]; };
+    // 컷 끝(시작)에서 잘린 말: 늘린 부분에 원본의 다음(앞) 말이 이어져 있다는 뜻이라 여유를 잴 수 없다 → 0으로 세지 않고 뺀다
+    const gap = (E0, S0) => { const pw = words.filter(w => w.e <= E0 + fr && w.e > E0 - 4 * TICKS), nw = words.filter(w => w.t >= S0 - fr && w.t < S0 + 4 * TICKS); const pe = pw.length ? Math.max(...pw.map(w => w.e)) : null, ns = nw.length ? Math.min(...nw.map(w => w.t)) : null; return [pe == null || Math.abs(E0 - pe) < fr / 2 ? null : E0 - pe, ns == null || Math.abs(ns - S0) < fr / 2 ? null : ns - S0]; };
     const next = E0 => Math.min(...foot.filter(c => c.start >= E0 - fr).map(c => c.start)), ok = a => a.filter(x => x != null);
     const trEnds = tr.map(x => { const e = foot.filter(c => c.end > x.start && c.end <= x.end).map(c => c.end); return e.length ? Math.max(...e) : null; }).filter(x => x != null);
     const plain = [...new Set(foot.map(c => c.end))].filter(e => !trEnds.some(t => Math.abs(t - e) < fr) && foot.some(c => c.start >= e - fr)).map(e => gap(e, next(e)));
@@ -2118,7 +2180,7 @@ function relinkFonts(P, map) {
   }
   return { layers, skipped, count };
 }
-const Engine = { __pts: (S, n, W, H) => { const g = gfxOf(S, n); return g.layers.map(L => { const q = xyOf(L.pos); return gfxFwd(g, q[0], q[1], W, H); }); }, TICKS, relinkFonts, hubGpt, cutCompare, splitTwo,showGuide, ST, subtimeDiff, subtimeLearned, learnSubtimeFromProject, unzipEntry, cutTimes, runTiming, parseCaptionXml, parseVrew, energyEnvelope, estimateOffset, alignEojeol, ruleSegments, checkSegments, timeSegments, writeCaptionXml, srtOf, tcOf, analyzeChapterTpl, readTransStyle, buildChapters, Proj, analyzeMid, analyzeShorts, transcript, buildShort, layerTexts, baseName, sec, fbText, spokenLines, hookLen, analyzeTemplate, learnStyle, mergeStyles, buildFx, lcsAlign, analyzeExtractTpl, buildExtract, foreignMedia, guessTplFolder, cleanFolder, fixMediaPaths, buildHighlight, fxRules, fxRuleCheck, fxRuleApply, capTrim, unitFix, capFixPrompt, capApplyFix, capXml, gptUrl, gptSetup, buildCut, CUT_STRENGTH, cutVoices, cutUnits, cutRules, cutKeep, cutBoundaries, docxText, readTranscript, layerX };
+const Engine = { __pts: (S, n, W, H) => { const g = gfxOf(S, n); return g.layers.map(L => { const q = xyOf(L.pos); return gfxFwd(g, q[0], q[1], W, H); }); }, TICKS, relinkFonts, hubGpt, cutCompare, splitTwo,showGuide, ST, subtimeDiff, subtimeLearned, learnSubtimeFromProject, unzipEntry, cutTimes, runTiming, parseCaptionXml, parseVrew, energyEnvelope, estimateOffset, alignEojeol, ruleSegments, checkSegments, timeSegments, writeCaptionXml, srtOf, tcOf, analyzeChapterTpl, readTransStyle, buildChapters, Proj, analyzeMid, analyzeShorts, transcript, buildShort, addMarker, layerTexts, baseName, sec, fbText, spokenLines, hookLen, analyzeTemplate, learnStyle, mergeStyles, buildFx, lcsAlign, analyzeExtractTpl, buildExtract, foreignMedia, guessTplFolder, cleanFolder, fixMediaPaths, buildHighlight, fxRules, fxRuleCheck, fxRuleApply, capTrim, unitFix, capFixPrompt, capApplyFix, capXml, gptUrl, gptSetup, buildCut, CUT_STRENGTH, cutVoices, cutUnits, cutRules, cutKeep, cutBoundaries, docxText, readTranscript, layerX };
 if (typeof window !== 'undefined') window.Engine = Engine;
 
 /* ---------- GPT 기다림 표시 (모든 편집기 공통) ----------
@@ -2186,7 +2248,7 @@ if (typeof window !== 'undefined') window.Engine = Engine;
 const E = window.Engine, T = E.TICKS, $ = id => document.getElementById(id);
 const st = { M: null, mBytes: null, seqs: [], rows: [], uniq: [], fixes: [], sus: [], ask: null, save: null, queue: [], got: 0, fb: [] };
 const el = (tag, attrs, ...kids) => { const e = document.createElement(tag); for (const k in attrs || {}) { if (k === 'class') e.className = attrs[k]; else if (k === 'text') e.textContent = attrs[k]; else if (k.startsWith('on')) e[k] = attrs[k]; else e.setAttribute(k, attrs[k]); } for (const k of kids) if (k != null) e.append(k); return e; };
-const tc = s => { s = Math.max(0, s); const m = Math.floor(s / 60), r = s - m * 60; return m + ':' + (r < 10 ? '0' : '') + r.toFixed(1); };
+const tc = s => { s = Math.round(Math.max(0, s) * 10) / 10; const m = Math.floor(s / 60), r = s - m * 60; return m + ':' + (r < 10 ? '0' : '') + r.toFixed(1); };
 const show = (id, msg) => { const e = $(id); e.hidden = !msg; e.textContent = msg || ''; };
 const store = { get(k) { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
 const CR = String.fromCharCode(13), BR = '↵'; // 자막 안의 줄바꿈은 요청문에서 ↵ 로 보여 준다
@@ -2202,16 +2264,24 @@ function hookDrop(id, fileId, fn) {
   d.ondragover = e => { e.preventDefault(); d.classList.add('over'); }; d.ondragleave = () => d.classList.remove('over');
   d.ondrop = e => { e.preventDefault(); d.classList.remove('over'); const xs = [...e.dataTransfer.files]; if (xs.length) fn(xs); };
 }
-hookDrop('dropM', 'fileM', async files => {
-  show('err1', ''); $('nameM').textContent = files[0].name + ' 여는 중…'; await new Promise(r => setTimeout(r, 30));
+hookDrop('dropM', 'fileM', async files => openProject(new Uint8Array(await files[0].arrayBuffer()), files[0].name).catch(() => {}));
+async function openProject(bytes, name) {
+  show('err1', ''); $('nameM').textContent = name + ' 여는 중…'; await new Promise(r => setTimeout(r, 30));
   try {
-    const bytes = new Uint8Array(await files[0].arrayBuffer()), P = await E.Proj.fromBytes(bytes, files[0].name);
-    st.M = P; st.mBytes = bytes; st.name = files[0].name; loadRules(); try { E.learnSubtimeFromProject(P, learnApi()).catch(() => {}); } catch (e) {} st.seqs = P.seqs().map(s => ({ s, n: s.vtracks.reduce((a, t) => a + P.items(t).filter(c => P.info(c).kind === 'text').length, 0) })).filter(x => x.n).map(x => ({ ...x, all: x.s.vtracks.reduce((a, t) => a + P.items(t).length, 0) })).sort((a, b) => b.all - a.all); // 본편 시퀀스(클립이 가장 많은 것)를 먼저 고른다
+    const P = await E.Proj.fromBytes(bytes, name);
+    st.M = P; st.mBytes = bytes; st.name = name; loadRules(); try { E.learnSubtimeFromProject(P, learnApi()).catch(() => {}); } catch (e) {} st.seqs = P.seqs().map(s => ({ s, n: s.vtracks.reduce((a, t) => a + P.items(t).filter(c => P.info(c).kind === 'text').length, 0) })).filter(x => x.n).map(x => ({ ...x, all: x.s.vtracks.reduce((a, t) => a + P.items(t).length, 0) })).sort((a, b) => b.all - a.all); // 본편 시퀀스(클립이 가장 많은 것)를 먼저 고른다
     if (!st.seqs.length) throw new Error('이 프로젝트에서 글자가 든 그래픽을 찾지 못했습니다.');
     const sel = $('seqSel'); sel.textContent = ''; st.seqs.forEach((x, i) => sel.append(el('option', { value: i, text: `${x.s.name} (글자 클립 ${x.n}개)` })));
-    $('nameM').textContent = files[0].name; $('dropM').classList.add('ok'); $('seqRow').hidden = false; readSeq();
-  } catch (er) { st.M = null; $('nameM').textContent = '다시 넣어 주세요'; $('dropM').classList.remove('ok'); $('seqRow').hidden = true; show('err1', er.message); ready(); }
-});
+    $('nameM').textContent = name; $('dropM').classList.add('ok'); $('seqRow').hidden = false; readSeq();
+  } catch (er) { st.M = null; $('nameM').textContent = '다시 넣어 주세요'; $('dropM').classList.remove('ok'); $('seqRow').hidden = true; show('err1', er.message); ready(); throw er; }
+}
+/* 허브(슬랙 자동 반영)가 숨은 창에서 부르는 입구: 프로젝트 + 받은 지적 → 고친 프로젝트 바이트와 결과 글 (저장은 부른 쪽이 한다) */
+window.autoFix = async ({ bytes, name, text }) => {
+  await openProject(bytes, name); $('fbIn').value = text; $('fbSrc').value = 'client';
+  if (mode() === 'manual') { $('aiMode').value = 'gpt'; modeChanged(); } if (mode() === 'manual') throw new Error('GPT 연결이 없습니다 (⚙ 설정 → GPT 연결)');
+  st.capture = {}; try { await $('btnFbAll').onclick(); } finally { var cap = st.capture; st.capture = null; }
+  return { bytes: cap.bytes || null, state: $('fbState').textContent, log: $('log').textContent, marks: st.lastMarks || 0, seq: st.seqs[+$('seqSel').value].s.name };
+};
 $('seqSel').onchange = readSeq; $('incOff').onchange = readSeq;
 /* 디자인 이름표처럼 화면에 안 나오는 글자는 뺀다: 꺼 둔 레이어, 꺼 둔 클립 */
 function readSeq() {
@@ -2231,8 +2301,51 @@ function readSeq() {
   $('midInfo').textContent = `글자 ${rows.length}줄을 읽었습니다 (말자막 ${rows.length - fxN}줄, 효과자막 ${fxN}줄 · 겹치는 문장을 빼면 ${st.uniq.length}가지)`;
   const box = $('allList'); box.textContent = ''; for (const r of rows) box.append(el('div', {}, el('span', { class: 't', text: tc(r.t / T) }), el('span', { class: 't', text: r.kind.replace('효과자막', '효과') }), el('span', { text: toShow(r.text) })));
   $('allBox').hidden = false; $('allSum').textContent = `읽은 글자 전체 보기 (${rows.length}줄) — 빠진 줄이 없는지 여기서 확인할 수 있습니다`;
-  renderFixes(); ready();
+  renderFixes(); ready(); finalCheck().catch(e => { $('finalState').textContent = '점검 중 오류: ' + (e.message || e); });
 }
+/* ---------- 납품 전 최종 점검: AI 없이 프로젝트만 보고 바로 찾는 실수들 ---------- */
+const PLACEHOLDER = /첨자 ?자막|말자막 ?입니다|(자막|텍스트|제목|내용|문구)을? ?입력|여기에 (입력|자막)|^(텍스트|자막|제목|부제목|강조 ?자막|첨자|text|title|subtitle|graphic|lorem.*)$/i;
+async function finalCheck() {
+  const P = st.M, seq = st.seqs[+$('seqSel').value].s, fr = seq.frame || T / 30, out = [], add = (lv, t, what, text) => out.push({ lv, t, what, text: text || '' });
+  const mutedOf = n => { const m = n.querySelector(':scope > ClipTrackItem > IsMuted'); return !!m && m.textContent === 'true'; };
+  const V = seq.vtracks.map((t, i) => P.items(t).map(n => Object.assign(P.info(n), { track: i, muted: mutedOf(n) })));
+  let capTrack = -1, capN = 0; V.forEach((cl, i) => { const n = cl.filter(c => c.kind === 'text').length; if (n > capN) { capN = n; capTrack = i; } });
+  const texts = V.flat().filter(c => c.kind === 'text' && !c.muted), plain = x => toShow(x).split('¦').join('').split('↵').join(' ').replace(/\s+/g, ' ').trim();
+  // 1) 남은 견본 글자, 빈 글자 클립
+  for (const c of texts) {
+    const vis = (c.layers || []).filter(L => !L.off), ts = vis.map(L => (L.text || '').trim());
+    const ph = ts.find(x => x && PLACEHOLDER.test(x)); if (ph) add('고칠 것', c.start, `V${c.track + 1} 견본 글자가 그대로 남아 있음`, ph);
+    else if (vis.length && ts.every(x => !x)) add('확인', c.start, `V${c.track + 1} 글자가 비어 있는 글자 클립`);
+  }
+  // 2) 말자막: 너무 짧게 떴다 사라짐, 자막 사이 아주 짧은 빈틈(깜빡임), 너무 긴 줄
+  const caps = texts.filter(c => c.track === capTrack).sort((a, b) => a.start - b.start);
+  caps.forEach((c, i) => {
+    const tx = plain((c.layers || []).filter(L => !L.off).map(L => L.text || '').join(' ')), nx = caps[i + 1];
+    if (c.end - c.start < 0.5 * T) add('확인', c.start, `말자막이 ${(Math.round((c.end - c.start) / T * 10) / 10)}초만 떴다 사라짐`, tx);
+    if (nx && nx.start > c.end && nx.start - c.end < 3 * fr) add('확인', c.end, `말자막 사이 ${Math.round((nx.start - c.end) / fr)}프레임 빈틈 (깜빡여 보임)`, tx);
+    if ([...tx].length > 32) add('확인', c.start, `말자막이 ${[...tx].length}자로 길어 화면을 넘칠 수 있음`, tx);
+  });
+  // 3) 검은 화면: 어떤 영상·그림도 없는 구간
+  const vis = V.flat().filter(c => c.kind !== 'text' && !c.muted).map(c => [c.start, c.end]).sort((a, b) => a[0] - b[0]), end = Math.max(0, ...vis.map(x => x[1]));
+  let cur = 0; for (const [a, b] of vis) { if (a - cur > fr) add('고칠 것', cur, `${Math.round((a - cur) / T * 10) / 10}초 동안 화면이 비어 검은 화면이 나옴`); cur = Math.max(cur, b); }
+  // 4) 소제목 번호: 01 - …, 02 - … 가 건너뛰거나 겹치는지
+  const subs = []; for (const c of texts) for (const L of c.layers || []) { if (L.off) continue; const m = /^\s*(\d{2})\s*[-–.]\s+\S/.exec(L.text || ''); if (m && !subs.some(x => x.text === L.text)) subs.push({ n: +m[1], t: c.start, text: plain(L.text) }); }
+  subs.sort((a, b) => a.t - b.t).forEach((x, i) => { const want = i ? subs[i - 1].n + 1 : 1; if (x.n !== want) add('확인', x.t, `소제목 번호가 ${want}가 아니라 ${String(x.n).padStart(2, '0')}`, x.text); });
+  // 5) 이 PC에 없는 글꼴 (다른 PC·업체에서 열면 글꼴이 바뀜)
+  const fonts = new Map(); for (const c of texts) for (const L of c.layers || []) if (L.font && !L.off) { const f = fonts.get(L.font); if (!f || c.start < f) fonts.set(L.font, c.start); }
+  if (window.queryLocalFonts && fonts.size) { try { const have = new Set((await Promise.race([queryLocalFonts(), new Promise((_, no) => setTimeout(() => no(new Error('시간 초과')), 4000))])).map(f => f.postscriptName)); const miss = [...fonts].filter(([f]) => !have.has(f)); if (have.size && miss.length) add('고칠 것', Math.min(...miss.map(x => x[1])), `이 PC에 없는 글꼴 ${miss.length}개 (글꼴 점검에서 구하는 곳을 볼 수 있음)`, miss.map(x => x[0]).join(', ')); } catch (e) { $('finalState').textContent = '글꼴은 확인하지 못했습니다: ' + e.message; } }
+  out.sort((a, b) => (a.lv === b.lv ? 0 : a.lv === '고칠 것' ? -1 : 1) || a.t - b.t); st.final = out;
+  const nFix = out.filter(x => x.lv === '고칠 것').length, nChk = out.length - nFix, box = $('finalList'); box.textContent = '';
+  for (const x of out) box.append(el('div', {}, el('span', { class: 't', text: tc(x.t / T) }), el('span', { class: 't', text: x.lv === '고칠 것' ? '🔴 고칠 것' : '🟡 확인' }), el('span', { text: x.what + (x.text ? ' — ' + x.text : '') })));
+  if (!out.length) box.append(el('div', { class: 'note', text: '찾은 문제가 없습니다.' }));
+  $('finalBox').hidden = false; $('finalBox').open = nFix > 0;
+  $('finalSum').textContent = out.length ? `납품 전 최종 점검 — 🔴 고칠 것 ${nFix}개 · 🟡 확인 ${nChk}개` : '납품 전 최종 점검 — 문제 없음';
+  return out;
+}
+$('btnFinalCopy').onclick = async () => {
+  const text = [`납품 전 최종 점검: ${st.name}`, ...(st.final || []).map(x => `${tc(x.t / T)}  [${x.lv}] ${x.what}${x.text ? ' — ' + x.text : ''}`), st.got ? '' : '※ 맞춤법 검사(2번)는 아직 하지 않았습니다.'].join('\n');
+  try { await navigator.clipboard.writeText(text); $('finalState').textContent = '점검 결과를 복사했습니다.'; } catch { $('finalState').textContent = '복사가 막혀 있습니다.'; }
+};
 function ready() { const ok = !!(st.M && st.rows.length); $('s2').classList.toggle('off', !ok); $('s3').classList.toggle('off', !ok); $('s4').classList.toggle('off', !ok); }
 
 /* ---------- 2. 검사 ---------- */
@@ -2327,10 +2440,11 @@ function fbPrompt(notes) {
 지적마다 하나씩 정리하라.
 - was: 자막에 실제로 적힌 틀린 부분(낱말이나 짧은 말 덩이). 지적에 틀린 글자가 없으면 [자막]에서 찾아 적어라.
 - now: 맞게 고친 것.
-- k: "맞춤법"(어디에 나와도 늘 이렇게 고침: 됬다→됐다, 몇일→며칠) / "문맥"(이 문장에서만 맞음: 받아쓰기가 잘못 들은 말, 빠진 낱말) / "나누기"(글자는 맞는데 자막이 엉뚱한 자리에서 나뉨) / "기타"
+- k: "맞춤법"(어디에 나와도 늘 이렇게 고침: 됬다→됐다, 몇일→며칠) / "문맥"(이 문장에서만 맞음: 받아쓰기가 잘못 들은 말, 빠진 낱말) / "나누기"(글자는 맞는데 자막이 엉뚱한 자리에서 나뉨) / "작업"(자막 글자 고침이 아닌 편집 작업: 판서·자료화면·효과·화살표·표기·컷·소리 등) / "기타"
+- "작업"이면 was·now·fixed는 빈 문자열로 두고 t(지적에 적힌 시간코드 그대로, 예 "4:31", 없으면 "")와 memo(무엇을 해야 하는지 지적의 말을 살려 한두 문장)를 적어라. 한 시간코드의 지적은 하나로 묶어라.
 ${st.uniq.length ? `- n: 지적이 가리키는 [자막] 번호. 시간코드는 최종 영상 기준이라 [자막] 시각과 다를 수 있으니 글자로 찾아라. 못 찾으면 -1.
 - fixed: n을 찾았으면 그 줄 전체를 고친 문장("↵" "¦" 표시는 그대로 둔다). "나누기"면 빈 문자열.` : ''}
-아래 모양의 JSON만 답하라. {"items":[{"n":3,"was":"않느니만","now":"안 넣느니만","k":"문맥","fixed":"안 넣느니만 못하죠"}]}
+아래 모양의 JSON만 답하라. {"items":[{"n":3,"was":"않느니만","now":"안 넣느니만","k":"문맥","fixed":"안 넣느니만 못하죠"},{"n":-1,"was":"","now":"","k":"작업","fixed":"","t":"5:00","memo":"'꼬매는거야 여기를' 부분 자료화면 표에도 같은 효과 넣기"}]}
 
 [지적]
 ${notes}${st.uniq.length ? '\n\n[자막] 번호 | 시각 | 글자\n' + lines.join('\n') : ''}`;
@@ -2344,15 +2458,21 @@ $('btnFb').onclick = async () => {
   $('btnFb').disabled = false;
 };
 function applyFb(j) {
-  st.fb = ((j && j.items) || []).map(x => ({ n: Number.isInteger(+x.n) ? +x.n : -1, was: String(x.was || '').trim(), now: String(x.now || '').trim(), k: String(x.k || '기타'), fixed: String(x.fixed || '') }))
-    .filter(x => x.k === '나누기' || (x.was && x.now && x.was !== x.now)).map(x => Object.assign(x, { on: x.k !== '나누기', always: x.k === '맞춤법' }));
-  $('fbState').textContent = st.fb.length ? `지적 ${st.fb.length}개를 읽었습니다. 맞는지 보고 "체크한 것 배우기"를 누르세요.` : '지적에서 고칠 말을 찾지 못했습니다. 틀린 말과 맞는 말이 보이게 적어 주세요.'; drawFb();
+  st.fb = ((j && j.items) || []).map(x => ({ n: Number.isInteger(+x.n) ? +x.n : -1, was: String(x.was || '').trim(), now: String(x.now || '').trim(), k: String(x.k || '기타'), fixed: String(x.fixed || ''), t: String(x.t || '').trim(), memo: String(x.memo || '').trim() }))
+    .filter(x => x.k === '나누기' || (x.k === '작업' ? x.memo : x.was && x.now && x.was !== x.now)).map(x => Object.assign(x, x.k === '작업' ? { sec: tcSec(x.t) } : {}, { on: x.k !== '나누기', always: x.k === '맞춤법' }));
+  const nw = st.fb.filter(x => x.k === '작업').length;
+  $('fbState').textContent = st.fb.length ? `지적 ${st.fb.length}개를 읽었습니다${nw ? ` (그중 편집 작업 ${nw}개는 고친 프로젝트에 마커로 찍습니다)` : ''}. 맞는지 보고 "체크한 것 고치기 + 배우기"를 누르세요.` : '지적에서 고칠 말을 찾지 못했습니다. 틀린 말과 맞는 말이 보이게 적어 주세요.'; drawFb(); renderFixes();
 }
+/* 편집 작업 지적 → 마커로 찍을 것 */
+function marks() { return (st.fb || []).filter(x => x.k === '작업' && x.on && x.sec != null); }
+/* 지적의 시간코드("4:31", "05:27 ~ 06:30", "00:00:38:06")를 초로. 범위면 앞쪽 */
+function tcSec(s) { const m = /(\d{1,2}(?::\d{1,2}){1,3})/.exec(String(s || '')); if (!m) return null; const p = m[1].split(':').map(Number); const [h, mi, se, f] = p.length === 4 ? p : p.length === 3 ? [...p, 0] : [0, ...p, 0]; const sq = st.seqs && st.seqs[+$('seqSel').value], fps = sq ? T / (sq.s.frame || T / 30) : 30; return h * 3600 + mi * 60 + se + f / fps; }
 function drawFb() {
   const box = $('fbList'); box.textContent = ''; $('fbSaveRow').hidden = !st.fb.length; $('fbSaveState').textContent = '';
   st.fb.forEach((x, i) => {
     const u = st.uniq[x.n], cb = el('input', { type: 'checkbox', id: 'fb-' + i }), al = el('input', { type: 'checkbox', id: 'fba-' + i }); cb.checked = x.on; al.checked = x.always; cb.onchange = () => { x.on = cb.checked; }; al.onchange = () => { x.always = al.checked; };
     if (x.k === '나누기') cb.disabled = al.disabled = true;
+    if (x.k === '작업') { box.append(el('div', { class: 'fix' }, cb, el('div', {}, el('div', { class: 'meta' }, el('span', { class: 'tag', text: '작업 → 마커' }), el('span', { text: x.sec == null ? '시간코드 없음 — 마커를 못 찍음' : tc(x.sec) })), el('div', { class: 'note', text: x.memo })))); if (x.sec == null) { cb.checked = x.on = false; cb.disabled = true; } return; }
     box.append(el('div', { class: 'fix' }, cb, el('div', {},
       el('div', { class: 'meta' }, el('span', { class: 'tag', text: x.k }), el('span', { text: u ? tc(u.where[0].t / T) + ' ' + toShow(u.text).slice(0, 40) : (st.uniq.length ? '자막에서 자리를 찾지 못함 — 낱말만 배움' : '') })),
       x.k === '나누기' ? el('div', { class: 'note', text: '자막 나누기 문제입니다. 글자 고침으로 배우지 않습니다(자막 타이밍의 나누기 규칙에서 고칩니다). ' + x.was + ' → ' + x.now })
@@ -2360,15 +2480,31 @@ function drawFb() {
       x.k === '나누기' ? null : el('label', { class: 'note' }, al, ' 어디에 나와도 늘 이렇게 고치기 (끄면 비슷한 문맥일 때만 AI가 참고)'))));
   });
 }
+/* 읽고 바로 고친 프로젝트 받기: 지적 읽기 → 자리를 찾은 것 모두 체크 → 고치기 + 배우기 → 지적으로 찾은 곳만 고친 프로젝트 만들기 */
+$('btnFbAll').onclick = async () => {
+  if (!st.M) { $('fbState').textContent = '고칠 프로젝트를 먼저 넣어 주세요.'; return; }
+  if (mode() === 'manual') { $('fbState').textContent = '바로 받기는 AI 자동 연결(2번 칸의 AI)이 켜져 있을 때만 됩니다. 복사·붙여넣기 방식이면 "지적 읽기"를 써 주세요.'; return; }
+  $('btnFbAll').disabled = true;
+  try {
+    await $('btnFb').onclick(); if (!st.fb.length) return;
+    const split = st.fb.filter(x => x.k === '나누기'), miss = st.fb.filter(x => x.k !== '나누기' && x.k !== '작업' && !(st.uniq[x.n] && x.fixed)), mk = marks();
+    await $('btnFbSave').onclick();
+    const mine = st.fixes.filter(f => f.why === '검수 지적'); if (!mine.length && !mk.length) { $('fbState').textContent = '지적한 자리를 자막에서 찾지 못해 고치지 못했습니다. 아래 목록을 보고 직접 고쳐 주세요.'; return; }
+    const was = st.fixes.map(f => f.on); st.fixes.forEach(f => { f.on = f.why === '검수 지적'; }); // 지적으로 찾은 곳만 고친다
+    st.lastMarks = 0; try { await $('btnBuild').onclick(); } finally { st.fixes.forEach((f, i) => { f.on = was[i]; }); renderFixes(); }
+    $('fbState').textContent = `지적 ${st.fb.length}개 중 ${mine.length}곳을 ` + (st.lastMarks ? `고치고 편집 작업 ${st.lastMarks}곳에 마커를 찍은` : '고친') + ` 프로젝트를 만들었습니다 (아래 4번 칸에 저장 위치).` + (miss.length ? ` 자리를 못 찾은 지적: ${miss.map(x => x.was + ' → ' + x.now).join(', ')} — 직접 고쳐 주세요.` : '') + (mk.length > st.lastMarks ? ` 마커 ${mk.length - st.lastMarks}개는 찍지 못했습니다(4번 칸 기록 참고).` : '') + (split.length ? ` 자막 나누기 지적 ${split.length}개는 글자가 아니라 나누기 문제라 자막 타이밍에서 고쳐야 합니다.` : '');
+  } catch (e) { $('fbState').textContent = '하지 못했습니다: ' + (e.message || e); }
+  finally { $('btnFbAll').disabled = false; }
+};
 $('btnFbSave').onclick = async () => {
-  const pick = st.fb.filter(x => x.on && x.k !== '나누기'), src = $('fbSrc').value; if (!pick.length) { $('fbSaveState').textContent = '체크한 지적이 없습니다.'; return; }
+  const pick = st.fb.filter(x => x.on && x.k !== '나누기' && x.k !== '작업'), src = $('fbSrc').value; if (!pick.length) { $('fbSaveState').textContent = marks().length ? '글자 고침 지적은 없습니다. 편집 작업은 4번 "고친 프로젝트 만들기"를 누르면 마커로 찍힙니다.' : '체크한 지적이 없습니다.'; return; }
   const at = Date.now(), items = pick.map(x => ({ kind: 'pair', was: x.was, now: x.now, at, fb: src, always: !!x.always, ctx: x.fixed && st.uniq[x.n] ? toShow(x.fixed) : '' }));
   let added = 0; for (const x of pick) { const u = st.uniq[x.n]; if (!u || !x.fixed) continue; const rf = readFixed(x.fixed, u); if (!rf.fixed.trim() || rf.fixed === u.text || st.fixes.some(f => f.u === u)) continue; st.fixes.push({ u, fixed: rf.fixed, segs: rf.segs, why: '검수 지적', on: true, note: src === 'client' ? '업체 지적' : '팀장님 지적' }); added++; }
   if (added) { st.fixes.sort((a, b) => a.u.where[0].t - b.u.where[0].t); st.got = st.got || 1; renderFixes(); }
   const LA = learnApi(); let saved = false;
   if (LA) { try { await LA.put({ tool: 'spell', client: '공통', rec: 'fb' + at.toString(36), items }); saved = true; } catch (e) {} }
   st.fbLocal = (st.fbLocal || []).concat(items); await loadLearned();
-  $('fbSaveState').textContent = (saved ? `${items.length}개를 팀 기록에 배웠습니다. 다음 검사부터 모든 PC가 씁니다.` : `${items.length}개를 이번 검사에만 씁니다(프로그램 안에서 열어야 팀 기록에 남습니다).`) + (added ? ` 3번 목록에 ${added}곳을 올렸습니다.` : '');
+  $('fbSaveState').textContent = (saved ? `${items.length}개를 팀 기록에 배웠습니다. 다음 검사부터 모든 PC가 씁니다.` : `${items.length}개를 이번 검사에만 씁니다(프로그램 안에서 열어야 팀 기록에 남습니다).`) + (added ? ` 3번 고칠 곳 목록에 ${added}곳을 올렸습니다. 4번에서 "고친 프로젝트 만들기"를 누르면 프로젝트에 들어갑니다.` : '');
 };
 function diffNodes(a, b) {
   const al = E.lcsAlign(a, b), keepB = new Set(); for (let i = 0; i < a.length; i++) if (al.to[i] >= 0) keepB.add(al.to[i]);
@@ -2390,7 +2526,7 @@ function renderFixes() {
       el('div', { class: 'meta' }, el('span', { text: w.slice(0, 3).map(x => tc(x.t / T)).join(', ') + (w.length > 3 ? ` 외 ${w.length - 3}곳` : '') }), el('span', { class: 'tag', text: kinds }), f.why ? el('span', { text: f.why }) : null, f.risky ? el('span', { class: 'tag', text: '많이 바뀜 — 확인 필요' }) : f.note ? el('span', { class: 'tag', text: f.note }) : null, f.sus && !f.note ? el('span', { class: 'tag', text: '⚠ 의심: ' + f.sus }) : null),
       el('div', { class: 'was' }, d.was), el('div', { class: 'now' }, el('span', { class: 'arrow', text: '→' }), el('span', {}, d.now)), el('div', { class: 'now' }, el('span', { class: 'note', text: '고쳐 쓰기' }), inp))));
   });
-  $('btnBuild').disabled = !on.length; $('btnReport').disabled = !st.fixes.length && !st.sus.length;
+  $('btnBuild').disabled = !on.length && !marks().length; $('btnReport').disabled = !st.fixes.length && !st.sus.length;
   $('susBox').hidden = !st.sus.length; $('susInfo').textContent = st.sus.length ? st.sus.length + '줄' : ''; const sl = $('susList'); sl.textContent = '';
   for (const x of st.sus) sl.append(el('div', {}, el('span', { class: 't', text: x.u.where.slice(0, 2).map(w => tc(w.t / T)).join(', ') }), el('span', { class: 't', text: x.u.where[0].kind.replace('효과자막', '효과') }), el('span', { text: toShow(x.u.text) + '  — ' + x.why })));
 }
@@ -2471,6 +2607,7 @@ function zipStore(name, data) {
 }
 function learnApi() { try { return window.parent !== window && window.parent.learnApi || null; } catch { return null; } }
 async function saveOut(bytes, name) {
+  if (st.capture) { st.capture.bytes = bytes; st.capture.name = name; return '(자동 반영: 원본 옆에 저장)'; }
   const LA = learnApi(); // 프로그램 안: 저장 창은 프로그램이 띄우고, 만든 내용을 학습용으로 기록해 둔다
   if (LA && !window.__testSave) { const r = await LA.save({ tool: 'spell', client: '공통', name, bytes, base: name.replace(/_\d{6}\.prproj$/i, '') }); return r.canceled ? '저장을 취소했습니다. 버튼을 다시 누르면 다시 만듭니다.' : r.path + ' 에 저장했습니다. 프리미어에서 고쳐 저장하면 다음에 이 편집기를 열 때 고친 내용을 배웁니다.'; }
   if (window.showSaveFilePicker) { try { const h = await window.showSaveFilePicker({ suggestedName: name, types: [{ description: 'Premiere Pro 프로젝트', accept: { 'application/octet-stream': ['.prproj'] } }] }); const w = await h.createWritable(); await w.write(bytes); await w.close(); return name + ' 로 저장했습니다.'; } catch (e) { if (e && e.name === 'AbortError') return '저장을 취소했습니다. 버튼을 다시 누르면 다시 만듭니다.'; } }
@@ -2485,12 +2622,15 @@ $('btnBuild').onclick = async () => {
       try { const node = M.byId.get(w.id), L = M.info(node).layers[w.li]; if (!L || L.text !== f.u.text) throw new Error('원래 글자를 찾지 못함'); M.setText(L, f.fixed, { segs: f.segs && f.segs.length === L.parts.length ? f.segs : splitLike(L.parts, f.u.text, f.fixed) }); done++; }
       catch (e) { failed.push(`${tc(w.t / T)} "${toShow(f.u.text).slice(0, 20)}" (${e.message})`); }
     } }
-    $('buildState').textContent = '파일로 묶는 중…'; await new Promise(r => setTimeout(r, 30));
+    const mk = marks(); let nm = 0; st.lastMarks = 0;
+    if (mk.length) { const si = st.M.seqs().findIndex(s => s.node === st.seqs[+$('seqSel').value].s.node), sq = M.seqs()[si];
+      for (const x of mk) { try { E.addMarker(M, sq.node, x.sec * T, '[수정] ' + x.memo); nm++; } catch (e) { failed.push(`${tc(x.sec)} 마커 (${e.message})`); } } }
+    st.lastMarks = nm; $('buildState').textContent = '파일로 묶는 중…'; await new Promise(r => setTimeout(r, 30));
     const bytes = await M.encode(), d = new Date(), stamp = String(d.getFullYear()).slice(2) + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0');
     const msg = await saveOut(bytes, st.M.name.replace(/\.prproj$/i, '') + '_맞춤법_' + stamp + '.prproj');
-    $('log').textContent = [`${done}곳을 고쳤습니다.`, ...(failed.length ? ['고치지 못한 곳 (프리미어에서 직접 고쳐 주세요):', ...failed.map(x => '· ' + x)] : []), '', msg].join('\n'); $('buildState').textContent = '만들었습니다.';
+    $('log').textContent = [`${done}곳을 고쳤습니다.` + (nm ? ` 편집 작업 ${nm}곳에 마커를 찍었습니다 (프리미어 타임라인 위 마커, 이름이 "[수정]"으로 시작).` : ''), ...(failed.length ? ['고치지 못한 곳 (프리미어에서 직접 고쳐 주세요):', ...failed.map(x => '· ' + x)] : []), '', msg].join('\n'); $('buildState').textContent = '만들었습니다.';
   } catch (er) { show('err4', '만들지 못했습니다: ' + (er.message || er.code || er)); $('buildState').textContent = ''; }
-  $('btnBuild').disabled = !st.fixes.some(f => f.on);
+  $('btnBuild').disabled = !st.fixes.some(f => f.on) && !marks().length;
 };
 $('btnReport').onclick = async () => {
   const text = [...st.fixes, ...st.sus.map(x => ({ u: x.u, fixed: x.u.text, why: '⚠ 들어 보고 확인: ' + x.why }))].map(f => `${f.u.where.map(x => tc(x.t / T)).slice(0, 3).join(', ')}  [${[...new Set(f.u.where.map(x => x.kind))].join(', ')}]\n  ${toShow(f.u.text)}\n→ ${toShow(f.fixed)}${f.why ? '  (' + f.why + ')' : ''}`).join('\n\n');
@@ -2534,7 +2674,7 @@ async function learnFromEdits() {
     try {
       const A = textMap(await E.Proj.fromBytes(new Uint8Array(p.gen), 'made.prproj')), B = textMap(await E.Proj.fromBytes(new Uint8Array(p.cur), p.name)), items = []; let same = 0;
       for (const [k, t] of A) { const u = B.get(k); if (u == null) continue; same++; if (u === t) continue; for (const x of wordPairs(t, u)) if (spellPairOk(x.was, x.now) && !items.some(y => y.was === x.was && y.now === x.now)) items.push(Object.assign({ kind: 'pair' }, x)); }
-      if (A.size && same < A.size * 0.3) continue; // 자막 자리가 거의 다 다르면 다른 프로젝트를 잘못 집은 것으로 보고 배우지 않는다
+      if (A.size && same < A.size * 0.3) { /* 배울 수 없는 건도 확인함(빈 목록)으로 남겨 대기 목록(편집기마다 5건)을 막지 않게 */ await LA.put({ tool: 'spell', client: '공통', rec: p.id, mtime: p.mtime, items: [] }); continue; } // 자막 자리가 거의 다 다르면 다른 프로젝트를 잘못 집은 것으로 보고 배우지 않는다
       await LA.put({ tool: 'spell', client: '공통', rec: p.id, mtime: p.mtime, items }); n += items.length;
     } catch (e) {}
   }

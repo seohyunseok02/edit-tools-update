@@ -545,6 +545,42 @@ class Proj {
     const e = this.doc.createElement('Item'); e.setAttribute('Index', String(chs(items, 'Item').length)); e.setAttribute('ObjectURef', u);
     items.appendChild(this.doc.createTextNode('\t')); items.appendChild(e); items.appendChild(this.doc.createTextNode('\n\t\t\t'));
   }
+  /* 시퀀스를 새 이름으로 통째로 복제(프로젝트 항목·트랙 포함). 트랙 아이템은 원본 것을 같이 가리키므로 곧바로 buildCut 으로 새로 깔아야 한다.
+     프로젝트 창에는 아직 넣지 않는다(addBin 으로 넣는다). 돌려주는 값: seqs() 항목 + cpi(프로젝트 항목 UID) */
+  dupSequence(seq, name) {
+    const sUid = seq.node.getAttribute('ObjectUID'), refs = n => [...n.querySelectorAll('[ObjectRef],[ObjectURef]')].map(e => this.deref(e)).filter(Boolean);
+    const cpi = chs(this.root, 'ClipProjectItem').find(p => { const st = [this.deref(ch(p, 'MasterClip'))]; for (let d = 0; d < 4 && st.length; d++) { const nx = []; for (const n of st) { if (!n) continue; if (n.querySelector(`[ObjectURef="${sUid}"]`)) return true; nx.push(...refs(n).filter(x => !/Media$|ProjectItem$|TrackItem$/.test(x.tagName))); } st.splice(0, st.length, ...nx); } return false; });
+    if (!cpi) throw new Error('시퀀스의 프로젝트 항목을 찾지 못했습니다: ' + seq.name);
+    const myMc = this.deref(ch(cpi, 'MasterClip')), STOP = /MediaSource$|^Media$|ProjectItem$|TrackItem$/, set = [], seen = new Set(), st = [cpi];
+    while (st.length) {
+      const n = st.pop(); if (seen.has(n)) continue; seen.add(n);
+      if (n !== cpi && (STOP.test(n.tagName) || (n.tagName === 'Sequence' && n !== seq.node) || (n.tagName === 'MasterClip' && n !== myMc))) continue;
+      set.push(n); st.push(...refs(n));
+    }
+    const idm = new Map(), um = new Map();
+    for (const n of set) { const id = n.getAttribute('ObjectID'), u = n.getAttribute('ObjectUID'); if (id) idm.set(id, String(++this.maxId)); if (u) um.set(u, crypto.randomUUID()); }
+    const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, made = new Map();
+    for (const n of set) {
+      const c = n.cloneNode(true), id = n.getAttribute('ObjectID'), u = n.getAttribute('ObjectUID');
+      if (id) c.setAttribute('ObjectID', idm.get(id)); if (u) c.setAttribute('ObjectUID', um.get(u));
+      for (const r of c.querySelectorAll('[ObjectRef]')) { const x = idm.get(r.getAttribute('ObjectRef')); if (x) r.setAttribute('ObjectRef', x); }
+      for (const r of c.querySelectorAll('[ObjectURef]')) { const x = um.get(r.getAttribute('ObjectURef')); if (x) r.setAttribute('ObjectURef', x); }
+      for (const e of c.querySelectorAll('ID,ClipID')) if (UUID.test(e.textContent.trim())) e.textContent = crypto.randomUUID(); // 트랙·클립 고유 번호
+      this._append(c); this._fixHashes(c, null); made.set(n, c);
+    }
+    const nseq = made.get(seq.node), ncpi = made.get(cpi);
+    for (const c of made.values()) for (const e of c.getElementsByTagName('Name')) if (e.textContent === seq.name) e.textContent = name; // 시퀀스·프로젝트 항목·마스터클립 이름 (프로젝트 창은 마스터클립 이름을 보인다)
+    return Object.assign(this.seqs().find(s => s.node === nseq), { cpi: ncpi.getAttribute('ObjectUID') });
+  }
+  /* 프로젝트 창 맨 위에 빈(폴더)을 만들고 항목(UID)들을 넣는다 */
+  addBin(name, uids) {
+    const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;'), u = crypto.randomUUID();
+    const x = new DOMParser().parseFromString(`<BinProjectItem ObjectUID="${u}" ClassID="dbfd6653-24da-480e-a35e-ba45e9504e4b" Version="1"><ProjectItem Version="1"><Node Version="1"><Properties Version="1"/></Node><Name>${esc(name)}</Name></ProjectItem><ProjectItemContainer Version="1"><Items Version="1">${uids.map((v, i) => `<Item Index="${i}" ObjectURef="${v}"/>`).join('')}</Items></ProjectItemContainer></BinProjectItem>`, 'application/xml').documentElement;
+    this._append(this.doc.importNode(x, true));
+    const items = ch(chs(this.root, 'RootProjectItem')[0], 'ProjectItemContainer', 'Items'); if (!items) throw new Error('프로젝트 창 목록을 찾지 못했습니다');
+    const e = this.doc.createElement('Item'); e.setAttribute('Index', String(chs(items, 'Item').length)); e.setAttribute('ObjectURef', u); items.appendChild(e);
+    return u;
+  }
   setTimes(ti, start, end, inPoint) {
     const t = ch(ti, 'ClipTrackItem', 'TrackItem'); let st = ch(t, 'Start'); const en = ch(t, 'End');
     if (start) { if (!st) { st = this.doc.createElement('Start'); t.insertBefore(st, en); t.insertBefore(this.doc.createTextNode('\n\t\t\t\t'), en); } st.textContent = String(start); }
@@ -612,8 +648,8 @@ class Proj {
 }
 
 /* ---------------- 미드폼 분석 ---------------- */
-function analyzeMid(M) {
-  const seqs = M.seqs(); let best = null, bestN = -1;
+function analyzeMid(M, pick) { // pick: 이 이름의 시퀀스를 본편으로 (기획쇼츠: 촬영 원본 시퀀스)
+  const seqs = M.seqs().filter(s => !pick || s.name === pick); let best = null, bestN = -1;
   // 본편 = 영상(또는 중첩 시퀀스) 클립이 가장 많은 시퀀스. 클립 수만 세면 자막만 잔뜩 든 시퀀스(가져온 자막 XML)를 고를 수 있다
   for (const s of seqs) { let n = 0, v = 0; for (const t of s.vtracks) for (const it of M.items(t)) { n++; const k = M.info(it).kind; if (k === 'video' || k === 'seq') v++; } const sc = v * 1e6 + n; if (sc > bestN) { bestN = sc; best = s; } }
   if (!best) throw new Error('미드폼 프로젝트에서 시퀀스를 찾지 못했습니다');
@@ -637,7 +673,8 @@ function analyzeMid(M) {
   }
   captions.sort((a, b) => a.start - b.start); fx.sort((a, b) => a.start - b.start); inserts.sort((a, b) => a.start - b.start);
   const voice = [], sfx = [], bgm = [];
-  A.forEach(cl => { const isVoice = cl.length >= footage.length * 0.3 && cl.length >= 5; for (const c of cl) { const dur = c.end - c.start; if (dur > 60 * TICKS) { c.role = 'bgm'; bgm.push(c); } else if (isVoice) { c.role = 'voice'; voice.push(c); } else if (!/transition/i.test(c.name) && !c.name.startsWith('@')) { c.role = 'sfx'; sfx.push(c); } } });
+  // 받아쓰기 있는 목소리는 길어도(통짜 원본 한 조각) 배경음악이 아니다
+  A.forEach(cl => { const isVoice = cl.length >= footage.length * 0.3 && cl.length >= 5; for (const c of cl) { const dur = c.end - c.start; if (dur > 60 * TICKS && !(isVoice && c.masterUid && readTranscript(M, c.masterUid))) { c.role = 'bgm'; bgm.push(c); } else if (isVoice) { c.role = 'voice'; voice.push(c); } else if (!/transition/i.test(c.name) && !c.name.startsWith('@')) { c.role = 'sfx'; sfx.push(c); } } });
   const cams = [...new Set(footage.map(c => baseName(c.media)))];
   for (const c of fx) { const Lm = c.layers.filter(L => L.text).sort((a, b) => b.text.length - a.text.length)[0]; c.font = Lm ? Lm.font : ''; }
   let refLines = [];
@@ -683,8 +720,9 @@ function spokenWords(M, an, t0, t1) {
   for (const g of groups) {
     const out = []; let any = false;
     for (const c of g) { if (c.end <= t0 || c.start >= t1 || !c.masterUid) continue; const ws = readTranscript(M, c.masterUid); if (!ws) continue; any = true;
-      const a = Math.max(c.start, t0), b = Math.min(c.end, t1);
-      for (const w of ws) { const tt = c.start + (w.t - c.inPoint), mid = tt + w.d / 2; if (mid >= a && mid < b) out.push({ t: tt, e: tt + w.d, w: w.w }); } }
+      const a = Math.max(c.start, t0), b = Math.min(c.end, t1), cl = M.clipEl(c.node).clip, outN = cl && cl.getElementsByTagName('OutPoint')[0];
+      let r = outN && c.end > c.start ? (+outN.textContent - c.inPoint) / (c.end - c.start) : 1; if (!(r > 0.05 && r < 20)) r = 1; // 클립 속도(예: 102%): 소스 시간 → 타임라인 시간
+      for (const w of ws) { const tt = c.start + (w.t - c.inPoint) / r, mid = tt + w.d / r / 2; if (mid >= a && mid < b) out.push({ t: tt, e: tt + w.d / r, w: w.w }); } }
     if (any) return out.sort((a, z) => a.t - z.t);
   }
   return null;
@@ -863,8 +901,8 @@ function buildShort(M, S, an, sh, plan, opt) {
   const bring = (c, p) => { const n = S.importClip(M, c.node); S.setTimes(n, p.ds, p.de, Math.round(c.inPoint + (p.a - c.start))); return n; };
 
   // 새로 만든 강조 자막(sfx 칸이 있는 것)이 떠 있는 동안은 효과자막 편집기처럼 영상을 키운다. 본편 효과자막 자리는 본편에서 이미 키워져 있다
-  const bumpWins = (plan.emph || []).filter(e => e.sfx != null).map(e => [e.t0, e.t1]);
-  if (plan.hook && plan.hook.sfx != null && plan.hook.style !== 'none') bumpWins.push([ranges[0][0], ranges[0][0] + hookLen(ranges, plan.hook)]);
+  const bumpWins = (plan.emph || []).filter(e => e.fresh).map(e => [e.t0, e.t1]);
+  if (plan.hook && plan.hook.fresh && plan.hook.style !== 'none') bumpWins.push([ranges[0][0], ranges[0][0] + hookLen(ranges, plan.hook)]);
   const bump = opt.bump == null ? 10 : +opt.bump;
   // 1) 촬영 영상 + 목소리
   for (const c of an.footage) for (const p of pieces(c.start, c.end)) {
@@ -873,7 +911,9 @@ function buildShort(M, S, an, sh, plan, opt) {
     if (m && bump && bumpWins.some(w => Math.min(w[1], p.b) - Math.max(w[0], p.a) >= (p.b - p.a) * 0.5)) addToParam(m.scale, bump);
     put(vAdd, an.camTracks.indexOf(c.track), n);
   }
-  for (const c of an.voice.concat(an.sfx)) for (const p of pieces(c.start, c.end)) put(aAdd, c.track, bring(c, p));
+  // 효과음: 쇼츠 디자인 프로젝트에 효과음 모음이 있으면 본편 효과음은 가져오지 않고 강조 자막마다 모음에서 골라 깐다(5-2). 없으면 예전처럼 본편 것을 옮긴다
+  const ownSfx = !!(sh.sfxCats && sh.sfxCats.length), mainSfx = ownSfx ? [] : an.sfx;
+  for (const c of an.voice.concat(mainSfx)) for (const p of pieces(c.start, c.end)) put(aAdd, c.track, bring(c, p));
   // 2) 음악: 쇼츠 길이만큼
   const music = an.bgm.find(c => c.start < ranges[0][1] && c.end > ranges[0][0]) || an.bgm[0];
   if (music) { try { const n = S.importClip(M, music.node); S.setTimes(n, T0, Tend, music.inPoint); put(aAdd, music.track, n); } catch (e) { warn('음악을 옮기지 못했습니다: ' + e.message); } }
@@ -922,11 +962,11 @@ function buildShort(M, S, an, sh, plan, opt) {
       vAdd[L.emoji].push(g);
     }
   }
-  // 5-2) 효과음: 본편에 효과가 없어 새로 만든 강조 자막(sfx = 분류 이름)에만, 쇼츠 디자인 프로젝트의 효과음 모음에서 골라 깐다
+  // 5-2) 효과음: sfx(분류 이름)가 붙은 강조 자막·맨 앞 문구에, 쇼츠 디자인 프로젝트의 효과음 모음에서 골라 깐다
   const wantSfx = emph.filter(e => e.sfx && e.de - e.ds >= fr), cats = sh.sfxCats || [];
   if (wantSfx.length && !cats.length) warn('쇼츠 디자인 프로젝트에서 효과음 모음(POP 같은 이름표 아래 깔린 효과음)을 찾지 못해 효과음 없이 강조 자막만 넣었습니다.');
   else if (wantSfx.length) {
-    const busy = new Set(an.voice.concat(an.bgm, an.sfx).map(c => c.track)), free = at.map((t, i) => i).filter(i => !busy.has(i));
+    const busy = new Set(an.voice.concat(an.bgm, mainSfx).map(c => c.track)), free = at.map((t, i) => i).filter(i => !busy.has(i));
     const lanes = free.length ? free : [...new Set(an.sfx.map(c => c.track))];
     if (!lanes.length) warn('쇼츠 시퀀스에 효과음을 놓을 빈 오디오 트랙이 없어 효과음을 넣지 못했습니다. 쇼츠 디자인 프로젝트에 오디오 트랙을 하나 더 만들어 주세요.');
     const key = x => String(x).replace(/\s/g, '').toUpperCase(), turn = {};
@@ -1039,6 +1079,22 @@ function addVideoTrack(P, seqNode) {
   const e = P.doc.createElement('Track'); e.setAttribute('Index', String(idx)); e.setAttribute('ObjectURef', uid); list.appendChild(P.doc.createTextNode('\t')); list.appendChild(e); list.appendChild(P.doc.createTextNode('\n\t\t\t'));
   if (nextEl) nextEl.textContent = String(id + 1);
   return n;
+}
+/* 시퀀스 마커 달기 (프리미어 저장 모양: 시퀀스 MarkerOwner → Markers 목록 → Marker{DVAMarker JSON}). 글은 mName에 넣는다(타임라인·마커 창에 바로 보임) */
+function addMarker(P, seqNode, ticks, name) {
+  let owner = P.deref(ch(seqNode, 'MarkerOwner', 'Markers'));
+  if (!owner) { // 마커 자리가 없는 시퀀스도 있다 → 프리미어가 빈 시퀀스에 쓰는 모양 그대로 만든다
+    const mk = (tag, attrs, text) => { const e = P.doc.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text != null) e.textContent = text; return e; }, Z = '00000000-0000-0000-0000-000000000000';
+    owner = mk('Markers', { ObjectID: String(++P.maxId), ClassID: 'bee50706-b524-416c-9f03-b596ce5f6866', Version: '4' }); owner.append(mk('ByGUID', {}, 'byGUID'), mk('LastMetadataState', {}, Z), mk('LastContentState', {}, Z)); P._append(owner);
+    let mo = ch(seqNode, 'MarkerOwner'); if (!mo) { mo = mk('MarkerOwner', { Version: '1' }); const nd = ch(seqNode, 'Node'); seqNode.insertBefore(mo, nd ? nd.nextElementSibling : seqNode.firstElementChild); }
+    for (const old of chs(mo, 'Markers')) mo.removeChild(old); mo.appendChild(mk('Markers', { ObjectRef: owner.getAttribute('ObjectID') }));
+  }
+  let list = ch(owner, 'Markers'); if (!list) { list = P.doc.createElement('Markers'); list.setAttribute('Version', '1'); owner.insertBefore(list, owner.firstElementChild); }
+  const id = crypto.randomUUID(), m = P.doc.createElement('Marker'); m.setAttribute('ObjectID', String(++P.maxId)); m.setAttribute('ClassID', 'a45508e0-3ff7-4d04-90a7-2e0dfff4c910'); m.setAttribute('Version', '3');
+  const d = P.doc.createElement('DVAMarker'); d.textContent = JSON.stringify({ DVAMarker: { mMarkerID: id, mName: String(name), mStartTime: { ticks: Math.max(0, Math.round(ticks)) }, mType: 'Comment' } }); m.appendChild(d); P._append(m);
+  const e = P.doc.createElement('Marker'); e.setAttribute('Version', '1'); e.setAttribute('Index', String(chs(list, 'Marker').length));
+  const f = P.doc.createElement('First'); f.textContent = id; const s = P.doc.createElement('Second'); s.setAttribute('ObjectRef', m.getAttribute('ObjectID')); e.appendChild(f); e.appendChild(s); list.appendChild(e);
+  return id;
 }
 /* 클립을 지우지 않고 꺼 둔다 (프리미어의 "사용" 해제와 같다) */
 function muteClip(P, ti) { const c = ch(ti, 'ClipTrackItem'); if (!c) return; let m = ch(c, 'IsMuted'); if (!m) { m = P.doc.createElement('IsMuted'); c.appendChild(P.doc.createTextNode('\t')); c.appendChild(m); c.appendChild(P.doc.createTextNode('\n\t\t')); } m.textContent = 'true'; }
@@ -1533,7 +1589,7 @@ function gptSetup(doc) {
    keep = [{t0,t1}] (원본 시퀀스 틱, 시간 순서). 클립의 이펙트·볼륨은 복제본에 그대로 따라간다. 원래 클립은 트랙에서 빼기만 한다(파일에는 남음). */
 function buildCut(P, seq, keep) {
   const fr = seq.frame, snap = t => Math.round(t / fr) * fr, segs = []; let cur = 0;
-  for (const r of keep) { const a = snap(Math.min(r.t0, r.t1)), b = snap(Math.max(r.t0, r.t1)); if (b - a < fr) continue; segs.push({ a, b, d: cur, len: b - a }); cur += b - a; } // keep 순서 = 편집본 순서 (특이사항으로 구간을 옮기면 원본 순서와 다르다)
+  for (const r of keep) { const a = snap(Math.min(r.t0, r.t1)), b = snap(Math.max(r.t0, r.t1)); if (b - a < fr) continue; if (r.gap && segs.length) cur += snap(r.gap); segs.push({ a, b, d: cur, len: b - a, grp: r.grp }); cur += b - a; } // keep 순서 = 편집본 순서 (특이사항으로 구간을 옮기면 원본 순서와 다르다). gap: 앞에 비워 둘 시간(기획쇼츠 편 사이)
   if (!segs.length) throw new Error('남길 구간이 없습니다');
   { const s = segs.slice().sort((x, y) => x.a - y.a); for (let k = 1; k < s.length; k++) if (s[k].a < s[k - 1].b) throw new Error('남길 구간이 겹칩니다'); }
   const tracks = seq.vtracks.map(t => ({ t, audio: false })).concat(seq.atracks.map(t => ({ t, audio: true }))), log = []; let nV = 0, nA = 0;
@@ -1560,7 +1616,7 @@ function buildCut(P, seq, keep) {
   const props = ch(seq.node, 'Node', 'Properties');
   for (const k of ['MZ.WorkOutPoint', 'Monitor.ProgramZoomOut']) { const e = ch(props, k); if (e) e.textContent = String(cur); }
   const wi = ch(props, 'MZ.WorkInPoint'); if (wi) wi.textContent = '0';
-  return { segs: segs.map(g => ({ src: [g.a, g.b], dst: [g.d, g.d + g.len] })), total: cur, video: nV, audio: nA, log: [...new Set(log)] };
+  return { segs: segs.map(g => ({ src: [g.a, g.b], dst: [g.d, g.d + g.len], grp: g.grp })), total: cur, video: nV, audio: nA, log: [...new Set(log)] };
 }
 
 /* ================= 컷편집 분석: 프리미어 받아쓰기 단어 → 발화 단위 → 규칙 판단 → 남길 구간 =================
@@ -1757,7 +1813,8 @@ function readTransStyle(P) {
   // 늘린 구간에는 오디오 클립도 같이 늘어나 클립 끝으로는 0으로 잰다: 받아쓰기가 있으면 말 끝·시작에서 재고, 보통 컷의 빈틈만큼 뺀다
   const words = (cutVoices(P, an.seq).sort((a, b) => b.words.length - a.words.length)[0] || { words: [] }).words;
   if (words.length > 50) {
-    const gap = (E0, S0) => { const pw = words.filter(w => w.e <= E0 + fr && w.e > E0 - 4 * TICKS), nw = words.filter(w => w.t >= S0 - fr && w.t < S0 + 4 * TICKS); return [pw.length ? E0 - Math.max(...pw.map(w => w.e)) : null, nw.length ? Math.min(...nw.map(w => w.t)) - S0 : null]; };
+    // 컷 끝(시작)에서 잘린 말: 늘린 부분에 원본의 다음(앞) 말이 이어져 있다는 뜻이라 여유를 잴 수 없다 → 0으로 세지 않고 뺀다
+    const gap = (E0, S0) => { const pw = words.filter(w => w.e <= E0 + fr && w.e > E0 - 4 * TICKS), nw = words.filter(w => w.t >= S0 - fr && w.t < S0 + 4 * TICKS); const pe = pw.length ? Math.max(...pw.map(w => w.e)) : null, ns = nw.length ? Math.min(...nw.map(w => w.t)) : null; return [pe == null || Math.abs(E0 - pe) < fr / 2 ? null : E0 - pe, ns == null || Math.abs(ns - S0) < fr / 2 ? null : ns - S0]; };
     const next = E0 => Math.min(...foot.filter(c => c.start >= E0 - fr).map(c => c.start)), ok = a => a.filter(x => x != null);
     const trEnds = tr.map(x => { const e = foot.filter(c => c.end > x.start && c.end <= x.end).map(c => c.end); return e.length ? Math.max(...e) : null; }).filter(x => x != null);
     const plain = [...new Set(foot.map(c => c.end))].filter(e => !trEnds.some(t => Math.abs(t - e) < fr) && foot.some(c => c.start >= e - fr)).map(e => gap(e, next(e)));
@@ -2180,7 +2237,7 @@ function relinkFonts(P, map) {
   }
   return { layers, skipped, count };
 }
-const Engine = { __pts: (S, n, W, H) => { const g = gfxOf(S, n); return g.layers.map(L => { const q = xyOf(L.pos); return gfxFwd(g, q[0], q[1], W, H); }); }, TICKS, relinkFonts, hubGpt, cutCompare, splitTwo,showGuide, ST, subtimeDiff, subtimeLearned, learnSubtimeFromProject, unzipEntry, cutTimes, runTiming, parseCaptionXml, parseVrew, energyEnvelope, estimateOffset, alignEojeol, ruleSegments, checkSegments, timeSegments, writeCaptionXml, srtOf, tcOf, analyzeChapterTpl, readTransStyle, buildChapters, Proj, analyzeMid, analyzeShorts, transcript, buildShort, layerTexts, baseName, sec, fbText, spokenLines, hookLen, analyzeTemplate, learnStyle, mergeStyles, buildFx, lcsAlign, analyzeExtractTpl, buildExtract, foreignMedia, guessTplFolder, cleanFolder, fixMediaPaths, buildHighlight, fxRules, fxRuleCheck, fxRuleApply, capTrim, unitFix, capFixPrompt, capApplyFix, capXml, gptUrl, gptSetup, buildCut, CUT_STRENGTH, cutVoices, cutUnits, cutRules, cutKeep, cutBoundaries, docxText, readTranscript, layerX };
+const Engine = { __pts: (S, n, W, H) => { const g = gfxOf(S, n); return g.layers.map(L => { const q = xyOf(L.pos); return gfxFwd(g, q[0], q[1], W, H); }); }, TICKS, relinkFonts, hubGpt, cutCompare, splitTwo,showGuide, ST, subtimeDiff, subtimeLearned, learnSubtimeFromProject, unzipEntry, cutTimes, runTiming, parseCaptionXml, parseVrew, energyEnvelope, estimateOffset, alignEojeol, ruleSegments, checkSegments, timeSegments, writeCaptionXml, srtOf, tcOf, analyzeChapterTpl, readTransStyle, buildChapters, Proj, analyzeMid, analyzeShorts, transcript, buildShort, addMarker, layerTexts, baseName, sec, fbText, spokenLines, hookLen, analyzeTemplate, learnStyle, mergeStyles, buildFx, lcsAlign, analyzeExtractTpl, buildExtract, foreignMedia, guessTplFolder, cleanFolder, fixMediaPaths, buildHighlight, fxRules, fxRuleCheck, fxRuleApply, capTrim, unitFix, capFixPrompt, capApplyFix, capXml, gptUrl, gptSetup, buildCut, CUT_STRENGTH, cutVoices, cutUnits, cutRules, cutKeep, cutBoundaries, docxText, readTranscript, layerX };
 if (typeof window !== 'undefined') window.Engine = Engine;
 
 /* ---------- GPT 기다림 표시 (모든 편집기 공통) ----------
@@ -2248,7 +2305,7 @@ if (typeof window !== 'undefined') window.Engine = Engine;
 const E = window.Engine, T = E.TICKS, $ = id => document.getElementById(id);
 const st = { P: null, bytes: null, name: '', seq: null, voices: [], voice: null, end: 0, script: '', scriptName: '', units: [], keep: [], bounds: [], adj: {}, heard: {}, ai: null, prompt: '', built: null, special: [], specPending: false, moves: [] };
 const el = (tag, attrs, ...kids) => { const e = document.createElement(tag); for (const k in attrs || {}) { if (k === 'class') e.className = attrs[k]; else if (k === 'text') e.textContent = attrs[k]; else if (k.startsWith('on')) e[k] = attrs[k]; else e.setAttribute(k, attrs[k]); } for (const k of kids) if (k != null) e.append(k); return e; };
-const tc = s => { s = Math.max(0, s); const m = Math.floor(s / 60), r = s - m * 60; return m + ':' + (r < 10 ? '0' : '') + r.toFixed(1); };
+const tc = s => { s = Math.round(Math.max(0, s) * 10) / 10; const m = Math.floor(s / 60), r = s - m * 60; return m + ':' + (r < 10 ? '0' : '') + r.toFixed(1); };
 const show = (id, msg) => { const e = $(id); e.hidden = !msg; e.textContent = msg || ''; };
 const store = { get(k) { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
 const tick = () => new Promise(r => setTimeout(r, 30));
@@ -2355,7 +2412,7 @@ async function learnCutEdits() {
   for (const p of await LA.pending('cut').catch(() => [])) {
     try {
       const skip = p.meta && Array.isArray(p.meta.special) && p.meta.special.length ? p.meta.special : null; // 특이사항으로 정한 구간은 그 영상만의 사정이라 배우지 않는다
-      const r = E.cutCompare(await E.Proj.fromBytes(new Uint8Array(p.gen), 'made.prproj'), await E.Proj.fromBytes(new Uint8Array(p.cur), p.name), skip); if (!r) continue;
+      const r = E.cutCompare(await E.Proj.fromBytes(new Uint8Array(p.gen), 'made.prproj'), await E.Proj.fromBytes(new Uint8Array(p.cur), p.name), skip); if (!r) { /* 배울 수 없는 건도 확인함(빈 목록)으로 남겨 대기 목록(편집기마다 5건)을 막지 않게 */ await LA.put({ tool: 'cut', client: cutKey(p.client), rec: p.id, mtime: p.mtime, items: [] }); continue; }
       const items = r.removed.filter(x => x.words).map(x => ({ kind: 'removed', text: x.text, len: x.len })).concat(r.restored.filter(x => x.words).map(x => ({ kind: 'restored', text: x.text, len: x.len, edge: x.edge })));
       items.push({ kind: 'summary', project: p.name, client: p.client, gen: Math.round(r.gen), final: Math.round(r.fin), removedSec: +r.removed.reduce((s, x) => s + x.len, 0).toFixed(1), removedN: r.removed.filter(x => x.words).length, restoredN: r.restored.filter(x => x.words).length, widenN: r.restored.filter(x => !x.words).length, pre: median(r.pre), post: median(r.post), special: skip ? skip.length : 0, skipped: r.skipped || 0, editor: (() => { try { return window.parent.__me || ''; } catch { return ''; } })() });
       await LA.put({ tool: 'cut', client: cutKey(p.client), rec: p.id, mtime: p.mtime, items }); n++;

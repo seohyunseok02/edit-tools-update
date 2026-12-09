@@ -61,6 +61,8 @@
   say('시퀀스: ' + seq.name);
 
   var tracks = seq.videoTracks, n = tracks.numTracks;
+  // 촬영 영상 클립: 영상 파일이거나, 촬영 영상을 묶어 둔 중첩 시퀀스(이름에 확장자가 없음)
+  function isCam(c) { var nm = String(c.name); if (/^@|transition|intro|ending|preview/i.test(nm)) return false; if (/\.(mp4|mov|mxf|mts|m2ts|avi|braw|r3d)$/i.test(nm)) return true; try { return !!(c.projectItem && c.projectItem.isSequence()); } catch (e) { return false; } }
   // 정면 카메라 트랙: 촬영 영상 파일로 채워진 트랙들 가운데 클립 이름이 A로 시작하는 쪽(A캠). 없으면 가장 위의 촬영 트랙.
   var front = FRONT_TRACK - 1, camTracks = [], TOFF = 100000; // 후보 시점에 (카메라 번호 × TOFF)를 더해 어느 트랙 장면인지 함께 넘긴다
 
@@ -69,7 +71,7 @@
     var cands = [], maxSec = 0;
     for (i = 0; i < n; i++) {
       var cl = tracks[i].clips, vid = 0, a = 0, sec = 0;
-      for (k = 0; k < cl.numItems; k++) { var nm = String(cl[k].name); if (/\.(mp4|mov|mxf|mts|m2ts|avi|braw|r3d)$/i.test(nm) && !/^@|transition|intro|ending|preview/i.test(nm)) { vid++; sec += cl[k].end.seconds - cl[k].start.seconds; if (/^a/i.test(nm)) a++; } }
+      for (k = 0; k < cl.numItems; k++) { var nm = String(cl[k].name); if (isCam(cl[k])) { vid++; sec += cl[k].end.seconds - cl[k].start.seconds; if (/^a/i.test(nm)) a++; } }
       if (cl.numItems >= 5 && vid / cl.numItems > 0.8) { cands.push({ i: i, a: a / cl.numItems, sec: sec }); if (sec > maxSec) maxSec = sec; }
     }
     var big = []; for (k = 0; k < cands.length; k++) if (cands[k].sec >= maxSec * 0.4) big.push(cands[k]); cands = big;
@@ -90,7 +92,7 @@
     for (k = 0; k < clips.numItems; k++) { var nm2 = String(clips[k].name); names[nm2] = (names[nm2] || 0) + 1; if (names[nm2] > topN) topN = names[nm2]; }
     for (k = 0; k < clips.numItems; k++) {
       var c = clips[k], s = c.start.seconds, e = c.end.seconds, cn = String(c.name);
-      if (c.disabled || e - s < 1 || !/\.(mp4|mov|mxf|mts|m2ts|avi|braw|r3d)$/i.test(cn) || /^@|transition|intro|ending|preview/i.test(cn)) continue;
+      if (c.disabled || e - s < 1 || !isCam(c)) continue;
       if (names[cn] < 3 && names[cn] < topN / 20) continue; // 한두 번만 나오는 영상(오프닝·아웃트로)은 본 촬영이 아니다
       good.push({ s: s + 0.25, e: e - 0.25, at: total }); total += e - s - 0.5;
     }
