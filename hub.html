@@ -223,7 +223,7 @@ nav button[hidden]{display:none}
 'use strict';
 /* 롱폼은 실제 작업 순서대로: 컷편집 → 자막 올리기(자막 타이밍) → 효과자막 → 맞춤법 → 소제목·구간 → 하이라이트 */
 const GROUPS = [['롱폼 (작업 순서)', [['cut', '컷편집'], ['subtime', '자막 타이밍'], ['fx', '효과자막'], ['spell', '맞춤법 검사'], ['subtitle', '소제목·구간'], ['highlight', '하이라이트']], true],
-  ['쇼츠', [['shorts', '쇼츠'], ['extract', '추출쇼츠']]], ['브이로그', [['vlog', '브이로그 컷편집']]], ['도구', [['thumb', '썸네일 캡쳐'], ['nukki', '누끼 따기'], ['fonts', '글꼴 점검']]], ['', [['stats', '학습 현황'], ['usage', '사용 현황'], ['smoke', '흡연실'], ['omok', '오목'], ['tower', '회사 건물 쌓기'], ['defense', '강아지 풍선 막기']]]];
+  ['쇼츠', [['plan', '기획쇼츠'], ['shorts', '쇼츠'], ['extract', '추출쇼츠']]], ['브이로그', [['vlog', '브이로그 컷편집']]], ['도구', [['thumb', '썸네일 캡쳐'], ['nukki', '누끼 따기'], ['fonts', '글꼴 점검']]], ['', [['stats', '학습 현황'], ['usage', '사용 현황'], ['smoke', '흡연실'], ['omok', '오목'], ['tower', '회사 건물 쌓기'], ['defense', '강아지 풍선 막기']]]];
 const TOOLS = GROUPS.flatMap(g => g[1]);
 const toneOf = id => GROUPS[0][1].some(t => t[0] === id) ? 'long' : GROUPS[1][1].some(t => t[0] === id) ? 'shorts' : 'tools'; // 묶음별 포인트 색
 const nav = document.querySelector('nav'), main = document.getElementById('main'), top_ = document.getElementById('top'), frames = {}, $ = id => document.getElementById(id);
@@ -546,7 +546,7 @@ $('wClear').onclick = async () => { work.dir = null; work.files = []; await kvSe
 /* ---- 편집기마다 위쪽 띠: "이 작업의 파일 넣기" ---- */
 const FEED = { // 편집기 → [넣을 칸 id, 종류, 여러 개]
   cut: [['fileP', 'prproj'], ['fileS', 'script']], subtime: [['fileF', 'subtime']], fx: [['fileM', 'prproj']], spell: [['fileM', 'prproj']], subtitle: [['fileM', 'prproj']],
-  highlight: [['fileM', 'prproj']], shorts: [['fileM', 'prproj']], extract: [['fileM', 'prproj']], fonts: [['file', 'prproj']] };
+  highlight: [['fileM', 'prproj']], shorts: [['fileM', 'prproj']], plan: [['fileM', 'prproj']], extract: [['fileM', 'prproj']], fonts: [['file', 'prproj']] };
 const pick = (kind) => work.files.filter(f => kind === 'prproj' ? f.kind === 'prproj' : kind === 'script' ? /^(docx|txt)$/.test(f.kind) : false);
 function drawWorkbar() {
   const bar = $('workbar'), feed = FEED[cur]; bar.textContent = ''; bar.hidden = !(work.dir && work.files.length && feed); if (bar.hidden) return;
@@ -699,7 +699,7 @@ function onFrameLoad(id) {
 }
 
 /* ================= 버전 · 업데이트 알림 · 학습 폴더 (예전 프로그램 틀에는 없을 수 있다) ================= */
-const VER_LABEL = 'ver.1209.165'; // 배포할 때 publish-update.js 가 "ver.월일.번호"로 채운다
+const VER_LABEL = 'ver.1209.174'; // 배포할 때 publish-update.js 가 "ver.월일.번호"로 채운다
 const ver = $('ver');
 if (window.appUpdate) {
   appUpdate.info().then(i => { ver.textContent = VER_LABEL.endsWith('.' + i.n) ? VER_LABEL : 'ver.' + i.n; }).catch(() => {});

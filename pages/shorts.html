@@ -82,6 +82,10 @@ textarea{width:100%;min-height:110px;font:12px/1.5 var(--mono)}
 details summary{cursor:pointer;color:var(--mute);font-size:13px}
 .manual{border:2px solid var(--accent);border-radius:10px;padding:14px;display:flex;flex-direction:column;gap:10px;background:var(--accent-soft)}
 .manual h3{margin:0;font-size:15px}
+.warnDlg{max-width:520px;border:3px solid var(--warn);border-radius:14px;padding:22px 24px;background:var(--panel,#fff);color:var(--ink,#111);box-shadow:0 20px 60px rgba(0,0,0,.35)}
+.warnDlg::backdrop{background:rgba(0,0,0,.55)}
+.warnDlg h3{margin:0 0 10px;font-size:22px;color:var(--warn)}
+.warnDlg p{font-size:16px;line-height:1.6;margin:0 0 16px}
 .steps{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:8px}
 .steps a{color:var(--accent);font-weight:600}
 #manualOut{min-height:160px;margin-top:8px}
@@ -95,7 +99,7 @@ details summary{cursor:pointer;color:var(--mute);font-size:13px}
 
   <section id="s1">
     <h2><span class="n">1</span>프로젝트 넣기 <small>두 파일을 끌어다 놓으세요. 원본은 바뀌지 않습니다.</small></h2>
-    <label class="note" style="display:block;margin-bottom:10px"><input type="checkbox" id="ksMode"> <b>기획쇼츠</b> <span>— 쇼츠 여러 편을 한 번에 찍은 촬영 원본(프리미어 받아쓰기 한 것)을 기획안 대본대로 편마다 나누고, NG·다시 찍기·"어, 음"·공백을 뺀 뒤 쇼츠로 만듭니다. 기획안이 꼭 필요합니다.</span></label>
+    <label class="note" style="display:block;margin-bottom:10px"><input type="checkbox" id="ksMode"> <b>기획쇼츠</b> <span>— 쇼츠 여러 편을 한 번에 찍은 촬영 원본(프리미어 받아쓰기 한 것)을 기획안 대본대로 편마다 나누고, NG·다시 찍기·"어, 음"·공백을 뺀 뒤 쇼츠로 만듭니다. 기획안이 없으면 촬영본 말로 편을 나눕니다.</span></label>
     <div class="drops">
       <div class="drop" id="dropM" tabindex="0" role="button"><b>미드폼 프로젝트</b><span id="nameM">완성된 가로 영상 .prproj</span></div>
       <div class="drop" id="dropS" tabindex="0" role="button"><b>쇼츠 디자인 프로젝트</b><span id="nameS">자막·효과음 견본이 든 세로 .prproj</span></div>
@@ -123,6 +127,20 @@ details summary{cursor:pointer;color:var(--mute);font-size:13px}
       <label>AI <select id="aiMode"></select></label>
       <span class="note" id="findState"></span>
       <button id="btnTopics" hidden title="촬영 원본을 편마다 대략 잘라(재촬영·NG 포함) 쇼츠01_제목 같은 시퀀스로 만든 프로젝트를 원본 옆에 새 파일로 저장합니다. 원본 파일은 바꾸지 않습니다.">주제별 시퀀스로 정리한 프로젝트 저장</button>
+    </div>
+    <div id="vrewBox" class="kv" hidden>
+      <h3>브루 자막 넣기 (선택 · 말자막을 브루 인식으로)</h3>
+      <ol class="note" style="margin:0;padding-left:20px">
+        <li><button id="btnKsCut">컷 프로젝트 저장</button> — 편마다 NG·재촬영을 뺀 컷편집본(편 사이 5초)을 새 파일로 저장합니다. <b style="color:var(--warn)">⚠ 누르기 전에 프리미어를 저장하고 끄세요!</b> (켜져 있으면 mp3를 자동으로 뽑지 못합니다)</li>
+        <li><span id="mp3Auto" hidden>컷 프로젝트를 저장하면 <b>mp3도 자동으로</b> 프로젝트 옆에 뽑습니다. 프리미어가 켜지고 프로젝트를 열어 뽑기까지 몇 분 걸리니, 미리 프리미어를 <b>저장하고 꺼 두세요</b>. 프리미어가 켜져 있어 못 뽑았으면 끄고 <button id="btnMp3" disabled>mp3 다시 만들기</button>를 누르세요. 직접 하려면: </span>프리미어에서 그 파일을 열고, 시퀀스 <b id="vrewSeq"></b> 전체를 <b>mp3</b>로 내보냅니다 (파일 → 내보내기 → 미디어, 형식 MP3, 시작·끝 지정 없이 전체).</li>
+        <li>브루에서 mp3를 불러와 자동 자막을 만들고 틀린 글자를 고친 뒤 <b>.vrew 파일</b>로 저장합니다.</li>
+        <li>그 .vrew 파일을 아래 칸에 넣으면 편마다 말자막이 브루 자막으로 바뀝니다. 넣지 않으면 프리미어 받아쓰기(기획안 대본으로 바로잡음)로 만듭니다.</li>
+      </ol>
+      <div class="drop" id="dropV" tabindex="0" role="button"><b>.vrew 파일</b><span id="nameV">여기에 끌어다 놓거나 눌러서 고르세요</span></div>
+      <input type="file" id="fileV" accept=".vrew" hidden>
+      <div class="actions"><button class="pri" id="btnVrewAsk" disabled>브루 자막으로 문구 한 번에 받기</button><button id="btnNoVrew">브루 없이 문구 받기</button><span class="note">.vrew를 넣으면 문구를 자동으로 받습니다. 다시 받고 싶으면 "브루 자막으로 문구 한 번에 받기"(이미 받은 문구는 새로 바뀝니다). 브루를 안 쓰면 "브루 없이 문구 받기".</span></div>
+      <dialog id="prWarn" class="warnDlg" aria-labelledby="prWarnT"><h3 id="prWarnT">⚠ 프리미어가 켜져 있습니다</h3><p>프리미어가 켜져 있으면 mp3를 자동으로 뽑지 못합니다.<br><b>프리미어에서 작업을 저장하고 완전히 끈 뒤</b> "껐어요, 계속"을 누르세요.</p><div class="actions"><button class="pri" id="prGo">껐어요, 계속</button><button id="prSkip">mp3 없이 진행</button><button id="prCancel">취소</button></div></dialog>
+      <p class="note" id="vrewState" style="white-space:pre-line"></p>
     </div>
     <div id="gptBox" class="kv" hidden>
       <h3>GPT 연결 (OpenAI API)</h3>
@@ -2392,9 +2410,13 @@ function scriptText(t0, t1) {
   $('ksMode').onchange = () => { const on = KS();
     $('dropM').querySelector('b').textContent = on ? '촬영 원본 프로젝트' : B0; $('nameM').textContent = on ? '받아쓰기까지 한 세로 촬영 원본 .prproj' : M0;
     if (on && !$('hasPlan').checked) { $('hasPlan').checked = true; $('dropPlan').hidden = false; }
-    $('sumMode').checked = false; $('sumMode').disabled = on; $('nCand').disabled = on;
+    $('sumMode').checked = false; $('sumMode').disabled = on; $('nCand').disabled = on; $('nCand').closest('label').hidden = $('sumMode').closest('label').hidden = on; /* 기획쇼츠는 편 수를 기획안·촬영본이 정한다 */
     st.M = null; st.ks = null; st.cands = []; $('btnTopics').hidden = true; $('dropM').classList.remove('ok'); modeChanged(); renderCands(); ready(); };
 }
+/* 프로그램 안: 기획쇼츠 탭(pages/plan.html)은 기획쇼츠로 고정하고, 쇼츠 탭(pages/shorts.html)에서는 기획쇼츠를 뺀다. 방식 목록을 채운 뒤에 바꾼다(그 전에 바꾸면 저장된 AI 방식을 덮는다) */
+(async () => { await 0; await 0; const pg = (location.pathname.match(/\/pages\/(plan|shorts)\.html$/) || [])[1]; if (!pg) return;
+  $('ksMode').closest('label').hidden = true;
+  if (pg === 'plan') { $('hasPlan').closest('label').hidden = true; $('dropPlan').hidden = false; $('dropPlan').querySelector('b').textContent = '기획안 (있으면 넣어 주세요 · 없으면 촬영본 말로 편을 나눕니다)'; $('ksMode').checked = true; $('ksMode').onchange(); document.title = $('ksMode').ownerDocument.querySelector('h1').textContent = '기획쇼츠 편집기'; } })();
 const planShorts = () => !st.plan ? '' : $('sumMode').checked ? `
 [기획안]은 촬영 전에 만든 구성안이다. 이번에는 영상 전체 요약이므로 기획안의 쇼츠 구성(쇼츠별 주제)은 따르지 말고, 영상에서 무엇이 핵심 내용인지 판단하는 참고로만 써라.
 [기획안]
@@ -2510,7 +2532,7 @@ ${refFor(c) || '(없음)'}`;
 st.queue = [];
 function showQueue() {
   const q = st.queue[0], box = $('manual'); box.hidden = !q; if (!q) return;
-  $('manualFor').textContent = q.forWhat === 'split' ? 'AI에게 물어보기 — 기획안대로 편 나누기' : typeof q.forWhat === 'string' ?'AI에게 물어보기 — 후보 구간과 문구 한 번에' : `AI에게 물어보기 — "${q.forWhat.name}" 문구 쓰기`;
+  $('manualFor').textContent = q.forWhat === 'split' ? 'AI에게 물어보기 — 기획쇼츠 편 나누기' : typeof q.forWhat === 'string' ?'AI에게 물어보기 — 후보 구간과 문구 한 번에' : `AI에게 물어보기 — "${q.forWhat.name}" 문구 쓰기`;
   $('manualOut').value = q.prompt; $('manualIn').value = ''; $('copyState').textContent = `(${q.prompt.length.toLocaleString()}자)`;
   $('queueState').textContent = st.queue.length > 1 ? `이 답을 적용하면 다음 요청문이 이어서 나옵니다 (남은 요청 ${st.queue.length - 1}개)` : '';
   box.scrollIntoView({ block: 'center', behavior: 'smooth' });
@@ -2533,7 +2555,7 @@ function setupModes() {
 }
 function modeChanged() {
   const m = mode(); $('gptBox').hidden = m !== 'gpt';
-  $('btnFind').textContent = KS() ? (m === 'manual' ? '요청문 만들기 (기획안대로 편 나누기)' : '기획안대로 편 나누고 문구 받기') : m === 'manual' ? '요청문 만들기 (후보 + 문구 한 번에)' : '후보와 문구 한 번에 받기';
+  $('btnFind').textContent = KS() ? (m === 'manual' ? '요청문 만들기 (편 나누기)' : '편 나누기') : m === 'manual' ? '요청문 만들기 (후보 + 문구 한 번에)' : '후보와 문구 한 번에 받기';
   if (m !== 'manual') { st.queue = []; showQueue(); }
   saveAi(); if (st.cands.length) renderCands();
 }
@@ -2586,7 +2608,7 @@ $('btnPaste').onclick = () => {
   try {
     const raw = $('manualIn').value, a = raw.indexOf('{'), b = raw.lastIndexOf('}'); if (a < 0 || b <= a) throw new Error('{ } 로 된 답이 보이지 않습니다');
     const body = raw.slice(a, b + 1); let j; try { j = JSON.parse(body); } catch (e1) { j = JSON.parse(body.replace(/[“”]/g, '"')); } // 문구 안의 둥근 따옴표를 깨뜨리지 않게, 그대로 먼저 읽는다
-    if (q.forWhat === 'split') { if (!j.shorts) throw new Error('편 나누기에 대한 답이 아닙니다. 지금은 "기획안대로 편 나누기" 요청문의 답이 필요합니다'); applySplit(j).catch(er => show('err3', '편을 나누지 못했습니다: ' + (er.message || er))); }
+    if (q.forWhat === 'split') { if (!j.shorts) throw new Error('편 나누기에 대한 답이 아닙니다. 지금은 "편 나누기" 요청문의 답이 필요합니다'); applySplit(j).catch(er => show('err3', '편을 나누지 못했습니다: ' + (er.message || er))); }
     else if (typeof q.forWhat === 'string') { if (!j.candidates) throw new Error('후보 구간에 대한 답이 아닙니다. 지금은 "후보와 문구 한 번에" 요청문의 답이 필요합니다'); applyCands(j); }
     else { if (!j.titles && !j.emph) throw new Error(`문구에 대한 답이 아닙니다. 지금은 "${q.forWhat.name}" 문구 요청문의 답이 필요합니다`); applyDetail(q.forWhat, j); }
     st.queue.shift(); showQueue();
@@ -2595,10 +2617,10 @@ $('btnPaste').onclick = () => {
 $('btnFind').onclick = async () => {
   show('err3', ''); $('btnFind').disabled = true;
   try {
-    if (KS()) { if (!st.ks) throw new Error('받아쓰기 한 촬영 원본 프로젝트를 1번 왼쪽 칸에 넣어 주세요.'); if (!st.plan && !st.ks.topics) throw new Error('기획쇼츠는 기획안(대본)이 있거나, 주제별로 나눈 시퀀스(쇼츠01_…)가 프로젝트에 있어야 편을 나눌 수 있습니다. 1번의 기획안 칸에 넣어 주세요.'); const j = await askClaude(promptSplit(), 'findState', 'split'); if (j) await applySplit(j); }
+    if (KS()) { if (!st.ks) throw new Error('받아쓰기 한 촬영 원본 프로젝트를 1번 왼쪽 칸에 넣어 주세요.'); const j = await askClaude(promptSplit(), 'findState', 'split'); if (j) await applySplit(j); }
     else { const j = await askClaude(promptAll(), 'findState', 'all'); if (j) applyCands(j); }
   }
-  catch (er) { show('err3', '받지 못했습니다: ' + (er.message || er.code || er) + '\n다시 눌러 보세요. 계속 안 되면 후보 수를 줄여 보세요.'); }
+  catch (er) { const m = String(er.message || er.code || er); show('err3', '받지 못했습니다: ' + m + (/넣어 주세요/.test(m) ? '' : '\n다시 눌러 보세요. 계속 안 되면 후보 수를 줄여 보세요.')); } // 파일이 빠진 것은 다시 눌러도 안 된다
   $('btnFind').disabled = false;
 };
 /* 초 단위 구간을 가장 가까운 컷 경계에 붙인다 */
@@ -2677,6 +2699,21 @@ ${K.topics.map((p, i) => `${i + 1}: ${p.title}`).join('\n')}
 ${st.plan ? `\n[기획안]\n${st.plan.slice(0, 20000)}\n` : ''}
 [발화] 번호 | 편 | 시작초-끝초 | 규칙 | 말
 ${U.map(u => `${u.i} | ${u.topic} | ${E.sec(u.t0)}-${E.sec(u.t1)} | ${u.by === 'rule' ? 'drop' : '-'} | ${u.text}`).join('\n')}`;
+  // 기획안도 주제별 시퀀스도 없으면: 촬영본의 말만 보고 질문·주제가 바뀌는 곳마다 편을 나눈다
+  if (!st.plan) return `너는 유튜브 기획쇼츠 컷편집자다. 아래 [발화]는 쇼츠 여러 편을 한 번에 찍은 촬영 원본 전체를 프리미어가 받아쓴 것이다(받아쓰기라 틀린 글자가 있다). 기획안은 없다.
+할 일: 촬영본을 쇼츠 편으로 나누고, 편마다 남길 발화 번호를 재생 순서대로 골라라.
+- 편은 보통 PD 질문이나 원장의 새 주제("첫 번째로…", "이번엔…", 새 질문)로 시작한다. 주제가 바뀌는 곳에서 나눠라. 한 편은 보통 30~90초다.
+- 같은 문장을 여러 번 찍었으면(말실수 뒤 다시 찍기) 끝까지 제대로 말한 테이크 하나만 남겨라. 보통 마지막 테이크지만, 마지막이 중간에 끊겼으면 앞의 온전한 것을 골라라.
+- 말실수로 끊긴 말, "다시 할게요"·"한 번 더" 같은 촬영 지시, 스태프 말, 편과 편 사이 잡담은 넣지 마라.
+- PD 질문으로 시작하는 편은 그 질문 발화를 맨 앞에 남겨라.
+- title은 그 편 내용을 한 줄로 요약한 제목이다(시청자가 궁금해할 질문 꼴이면 좋다).
+- 한 발화는 한 편에만 넣는다. [규칙] 칸이 drop 인 것은 프로그램이 이미 뺀 것이다.
+- units 에서 [시작,끝]은 그 사이 발화를 모두 남긴다는 뜻이다. 사이에 뺄 발화가 있으면 나눠 적어라. 하나면 번호 하나만 써라.
+아래 모양의 JSON만 답하라. shorts는 촬영 순서대로다.
+{"shorts":[{"n":1,"title":"편 제목","units":[[12,18],20,[22,30]]}],"missing":[]}
+
+[발화] 번호 | 시작초-끝초 | 규칙 | 말
+${U.map(u => `${u.i} | ${E.sec(u.t0)}-${E.sec(u.t1)} | ${u.by === 'rule' ? 'drop' : '-'} | ${u.text}`).join('\n')}`;
   return `너는 유튜브 기획쇼츠 컷편집자다. 아래 [발화]는 쇼츠 여러 편을 한 번에 찍은 촬영 원본 전체를 프리미어가 받아쓴 것이다(받아쓰기라 틀린 글자가 있다). [기획안]에는 편마다 제목과 원장이 말할 대본이 있다.
 할 일: 기획안의 편마다, 그 편 대본을 말한 발화를 찾아 쇼츠 한 편으로 남길 발화 번호를 재생 순서대로 골라라.
 - 같은 문장을 여러 번 찍었으면(말실수 뒤 다시 찍기) 끝까지 제대로 말한 테이크 하나만 남겨라. 보통 마지막 테이크지만, 마지막이 중간에 끊겼으면 앞의 온전한 것을 골라라.
@@ -2711,18 +2748,26 @@ async function applySplit(j) {
   const P2 = await E.Proj.fromBytes(K.bytes, K.name), seq2 = P2.seqs().find(s => s.name === K.seq); if (!seq2) throw new Error('촬영 원본 시퀀스를 다시 찾지 못했습니다.');
   const r = E.buildCut(P2, seq2, keep), bytes = await P2.encode(), M = await E.Proj.fromBytes(bytes, K.name);
   st.M = M; st.mBytes = bytes; st.an = E.analyzeMid(M, K.seq); st.tr = E.transcript(st.an); st.cuts = null;
-  st.an.refLines = (st.plan || '').split(/\n+/).map(s => s.trim()).filter(Boolean); // 말자막 받아쓰기를 바로잡을 근거 = 대본
+  if (st.plan) st.an.refLines = st.plan.split(/\n+/).map(s => s.trim()).filter(Boolean); // 말자막 받아쓰기를 바로잡을 근거 = 대본
   // 주제별 시퀀스 정리용: 편마다 원본에서 처음 남긴 말 ~ 마지막 남긴 말 (사이의 재촬영·NG도 그대로 둔 대략 나누기)
   st.ksTopicCut = TP ? null : shorts.map(s => { const us = U.filter(u => u.grp === s.g); return { n: s.n, title: s.title, t0: Math.min(...us.map(u => u.t0)), t1: Math.max(...us.map(u => u.t1)) }; });
   $('btnTopics').hidden = !st.ksTopicCut;
-  st.ksCut = { bytes, total: r.total, n: r.segs.length };
+  st.ksCut = { bytes, total: r.total, n: r.segs.length }; st.vrewLines = null; st.queue = st.queue.filter(q => q.forWhat === 'split'); showQueue(); /* 다시 나누면 예전 편의 문구 요청은 버린다 */ $('nameV').textContent = '여기에 끌어다 놓거나 눌러서 고르세요'; $('dropV').classList.remove('ok'); $('vrewState').textContent = '';
+  $('vrewBox').hidden = false; $('vrewSeq').textContent = K.seq; $('btnVrewAsk').disabled = true;
   if (st.S) renderSetup(); // 통짜 원본(클립 하나)은 컷편집 뒤에야 카메라 트랙이 잡힌다 → 카메라 위치 칸을 다시 그린다
   st.cands = shorts.map(s => { const sg = r.segs.filter(x => x.grp === s.g); if (!sg.length) return null; const a = sg[0].dst[0], b = sg[sg.length - 1].dst[1];
     return { type: '기획', open: '바로시작', name: `${s.n ? s.n + '편' : '편'}: ${s.title}`, planTitle: s.title, hook: '', reason: `원본에서 ${sg.length}조각을 이어 붙임 (원본 ${tc(sg[0].src[0] / T)}부터)`, tick: [[a, b]], sel: true, detail: null, lines: null }; }).filter(Boolean);
   $('findState').textContent = `원본 ${tc(K.end / T)} → 기획쇼츠 ${st.cands.length}편, 컷 ${r.segs.length}개로 나눴습니다.`;
   renderCands();
-  if (mode() === 'manual') { for (const c of st.cands) await askDetail(c); return; }
-  let k = 0; for (const c of st.cands) { $('buildState').textContent = `편마다 문구를 받는 중… ${++k}/${st.cands.length}`; await askDetail(c); }
+  // 문구는 브루 자막을 넣은 뒤에 받는다(고친 글자를 보고 쓰게). 브루를 안 쓰면 "브루 없이 문구 받기"
+  $('findState').textContent += ' 아래에서 브루 자막(.vrew)을 넣으면 편마다 문구를 받습니다. 브루를 안 쓰면 "브루 없이 문구 받기"를 누르세요.';
+  $('vrewBox').scrollIntoView({ block: 'center', behavior: 'smooth' });
+}
+/* 아직 문구가 없는 편마다 문구를 받는다 */
+async function askAllDetails() {
+  const todo = st.cands.filter(c => !c.detail);
+  if (mode() === 'manual') { for (const c of todo) await askDetail(c); return; }
+  let k = 0; for (const c of todo) { $('buildState').textContent = `편마다 문구를 받는 중… ${++k}/${todo.length}`; await askDetail(c); }
   $('buildState').textContent = '';
 }
 /* 촬영 원본 + 편 나누기 결과 → 원본 시퀀스를 편마다 복제해 그 편 구간만 남긴 "쇼츠01_제목" 시퀀스들을 빈 하나에 모은 새 프로젝트 */
@@ -2744,7 +2789,80 @@ $('btnTopics').onclick = async () => {
   } catch (er) { show('err3', '정리 프로젝트를 만들지 못했습니다: ' + (er.message || er)); }
   b.disabled = false;
 };
-function ensureLines(c) { if (!c.lines) { const r = E.spokenLines(st.M, st.an, c.tick); c.lines = r.lines; c.noTranscript = r.noTranscript; tidyLines(c); } }
+/* ---------- 기획쇼츠 브루 자막: 컷편집본 mp3 를 브루로 인식·교정한 .vrew → 말자막 줄 ---------- */
+$('btnKsCut').onclick = async () => {
+  const b = $('btnKsCut'); b.disabled = true; let auto = !!thumbApi();
+  if (auto) { const c = await askPremiereOff(); if (c === 'cancel') { b.disabled = false; return; } auto = c === 'ok'; }
+  try { const d = new Date(), stamp = String(d.getFullYear()).slice(2) + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0');
+    st.lastSaved = null; const msg = await saveOut(st.ksCut.bytes, st.ks.name.replace(/\.prproj$/i, '') + '_기획쇼츠컷_' + stamp + '.prproj', 'shorts-topics');
+    st.ksCutPath = st.lastSaved; $('btnMp3').disabled = !st.ksCutPath; $('vrewState').textContent = st.ksCutPath ? st.ksCutPath + ' 에 저장했습니다.' : msg;
+    if (st.ksCutPath && auto) { b.disabled = false; return runMp3(); } if (st.ksCutPath && thumbApi()) $('vrewState').textContent += ' mp3는 뽑지 않았습니다. 프리미어를 끈 뒤 "mp3 다시 만들기"를 누르세요.'; } // 프로그램 안이면 저장하자마자 mp3 까지 뽑는다
+  catch (er) { $('vrewState').textContent = '저장하지 못했습니다: ' + (er.message || er); }
+  b.disabled = false;
+};
+/* mp3 자동: 썸네일 탭과 같은 길(프리미어를 켜며 스크립트를 넘김)로, 저장한 컷 프로젝트의 시퀀스 전체를 mp3로 뽑는다. 프로그램 안에서만 된다 */
+const thumbApi = () => { try { return window.parent !== window && window.parent.thumbApi || null; } catch { return null; } };
+if (thumbApi()) $('mp3Auto').hidden = false;
+$('btnNoVrew').onclick = () => askAllDetails();
+$('btnVrewAsk').onclick = () => { if (!st.vrewLines) return; for (const c of st.cands) c.detail = null; renderCands(); askAllDetails(); };
+/* 프리미어가 켜져 있는지: 썸네일 탭의 실행 창구에 빈 작업을 넘겨 본다. 켜져 있으면 아무것도 하지 않고 "켜져 있습니다"를, 꺼져 있으면 "프로젝트 파일을 찾지 못했습니다"를 돌려준다 */
+async function premiereOn() { const api = thumbApi(); if (!api) return false; try { const r = await api.run({ project: '' }); return /켜져 있습니다/.test((r && r.error) || ''); } catch { return false; } }
+/* 띠딩: 두 음을 짧게 */
+function ding() { try { const a = new AudioContext(), t0 = a.currentTime; [[880, 0], [1318.5, 0.17]].forEach(([f, d]) => { const o = a.createOscillator(), g = a.createGain(); o.type = 'sine'; o.frequency.value = f; g.gain.setValueAtTime(0.0001, t0 + d); g.gain.exponentialRampToValueAtTime(0.4, t0 + d + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t0 + d + 0.5); o.connect(g).connect(a.destination); o.start(t0 + d); o.stop(t0 + d + 0.55); }); setTimeout(() => a.close(), 1500); } catch {} }
+/* 프리미어가 켜져 있을 때만 팝업 + 띠딩. 돌려주는 값: ok(꺼짐) · skip(mp3 없이) · cancel */
+async function askPremiereOff() {
+  while (await premiereOn()) {
+    const dlg = $('prWarn'); ding(); dlg.showModal();
+    const c = await new Promise(res => { $('prGo').onclick = () => res('go'); $('prSkip').onclick = () => res('skip'); $('prCancel').onclick = () => res('cancel'); dlg.oncancel = e => { e.preventDefault(); res('cancel'); }; });
+    dlg.close(); if (c !== 'go') return c;
+  }
+  return 'ok';
+}
+$('btnMp3').onclick = async () => { if (!thumbApi() || !st.ksCutPath) return; const c = await askPremiereOff(); if (c === 'ok') await runMp3(); };
+async function runMp3() {
+  const api = thumbApi(), b = $('btnMp3'); if (!api || !st.ksCutPath) return; b.disabled = true;
+  $('vrewState').textContent = '프리미어를 켜서 mp3를 뽑는 중입니다… 프리미어가 켜지고 프로젝트를 여는 데 1~2분, 뽑는 데 몇 분 걸립니다. 그동안 프리미어를 만지지 마세요.';
+  try { const r = await api.run({ project: st.ksCutPath, format: 'jpg', ext: 'audio:' + encodeURIComponent(st.ks.seq), count: 1, cands: 0 });
+    if (r.error) throw new Error(r.error); const f = r.files && r.files[0]; if (!f) throw new Error('mp3를 받지 못했습니다.');
+    $('vrewState').textContent = `mp3를 만들었습니다: ${f}\n브루에서 이 mp3를 불러와 자막을 만들고 고친 뒤 .vrew로 저장해 아래 칸에 넣으세요.`; try { await api.open(f.replace(/[\\/][^\\/]*$/, '')); } catch {} }
+  catch (er) { const m = String(er.message || er); $('vrewState').textContent = (st.ksCutPath ? st.ksCutPath + ' 에 저장했습니다.\n' : '') + (/켜져 있습니다/.test(m) ? 'mp3는 아직 못 뽑았습니다. 프리미어가 켜져 있습니다. 프리미어를 저장하고 끈 뒤 "mp3 다시 만들기"를 누르세요.' : 'mp3를 자동으로 만들지 못했습니다: ' + m + '\n"mp3 다시 만들기"를 누르거나 프리미어에서 직접 내보내 주세요.'); }
+  b.disabled = false;
+};
+/* .vrew 안 project.json: 클립 하나 = 자막 한 줄. 사람이 브루에서 고친 글자는 captions 에, 안 고친 줄은 낱말(type 0)에 있다. 시간은 mp3 기준 초 */
+function vrewLines(json) {
+  const j = JSON.parse(json), out = [];
+  for (const c of (j.transcript && j.transcript.clips) || []) {
+    const ws = (c.words || []).filter(w => w.type === 0 && w.text && isFinite(+w.originalStartTime)); if (!ws.length) continue;
+    const cap = ((c.captions || [])[0] || {}).text, edited = Array.isArray(cap) ? cap.map(x => typeof x.insert === 'string' ? x.insert : '').join('').replace(/\s+/g, ' ').trim() : '';
+    const last = ws[ws.length - 1];
+    out.push({ s: +ws[0].originalStartTime, e: +last.originalStartTime + (+last.originalDuration || +last.duration || 0), text: edited || ws.map(w => w.text).join(' ').trim() });
+  }
+  const media = (j.files || []).find(f => f.type === 'AVMedia' && f.sourceOrigin === 'USER');
+  return { lines: out, dur: media && media.videoAudioMetaInfo ? +media.videoAudioMetaInfo.duration : 0 };
+}
+async function loadVrew(file) {
+  $('vrewState').textContent = ''; $('nameV').textContent = file.name + ' 여는 중…';
+  try {
+    if (!st.ksCut) throw new Error('먼저 편 나누기를 해 주세요.');
+    const v = vrewLines(new TextDecoder().decode(await E.unzipEntry(new Uint8Array(await file.arrayBuffer()), /project\.json$/)));
+    if (!v.lines.length) throw new Error('.vrew 파일에서 자막을 찾지 못했습니다.');
+    const want = st.ksCut.total / T; // 프리미어 mp3 는 시퀀스 길이와 같다. 많이 다르면 다른 편집본(또는 일부만 내보낸 mp3)이다
+    if (v.dur && Math.abs(v.dur - want) > 2) throw new Error(`이 .vrew 의 음성은 ${tc(v.dur)}인데 컷편집본은 ${tc(want)}입니다. 지금 나눈 컷 프로젝트의 시퀀스 전체를 mp3로 내보내 브루에 넣은 것인지 확인해 주세요. (편을 다시 나눴다면 컷 프로젝트를 다시 저장해야 합니다)`);
+    const D = E.ST ? E.ST.mp3Delay : 0.047; // 프리미어 mp3 는 늘 47ms 늦다
+    st.vrewLines = v.lines.map(l => ({ t0: Math.max(0, (l.s - D) * T), t1: Math.max(0, (l.e - D) * T), text: l.text.replace(/[.,]+$/, '') })).filter(l => l.text && l.t1 > l.t0);
+    for (const c of st.cands) { c.lines = null; ensureLines(c); }
+    $('nameV').textContent = file.name; $('dropV').classList.add('ok');
+    $('vrewState').textContent = `브루 자막 ${st.vrewLines.length}줄을 읽어 편마다 말자막을 바꿨습니다. 편마다 문구를 받습니다.`;
+    $('btnVrewAsk').disabled = false; renderCands(); await askAllDetails();
+  } catch (er) { st.vrewLines = null; $('nameV').textContent = '다시 넣어 주세요'; $('dropV').classList.remove('ok'); $('vrewState').textContent = er.message || String(er); }
+}
+{ const d = $('dropV'), f = $('fileV');
+  d.onclick = () => f.click(); d.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); f.click(); } };
+  f.onchange = e => { const x = e.target.files[0]; e.target.value = ''; if (x) loadVrew(x); };
+  d.ondragover = e => { e.preventDefault(); d.classList.add('over'); }; d.ondragleave = () => d.classList.remove('over');
+  d.ondrop = e => { e.preventDefault(); d.classList.remove('over'); const x = e.dataTransfer.files[0]; if (x) loadVrew(x); }; }
+function ensureLines(c) { if (!c.lines && st.vrewLines) { c.lines = c.tick.flatMap(([a, b], r) => st.vrewLines.filter(l => l.t1 > a && l.t0 < b).map(l => ({ t0: Math.max(a, l.t0), t1: Math.min(b, l.t1), text: l.text, src: 'cap', r }))).filter(l => l.t1 - l.t0 > 0.15 * T); c.noTranscript = false; tidyLines(c); }
+  if (!c.lines) { const r = E.spokenLines(st.M, st.an, c.tick); c.lines = r.lines; c.noTranscript = r.noTranscript; tidyLines(c); } }
 function applyCands(j) {
   const list = (j && j.candidates) || []; planMissing(j, 'err3'); if (!list.length) throw new Error('후보가 비어 있습니다');
   st.cands = list.map(c => ({ type: String(c.type || ''), open: /바로/.test(String(c.open || '')) ? '바로시작' : '질문', name: String(c.name || ''), hook: String(c.hook || ''), reason: String(c.reason || ''), tick: snapRanges(c.ranges || []), sel: false, detail: null, lines: null, pre: c.titles || c.emph || c.opening ? { titles: c.titles, hook: c.opening, emph: c.emph, labels: c.labels, caps: {} } : null })).filter(c => c.tick.length);
@@ -2944,7 +3062,7 @@ function zipStore(name, data) {
 function learnApi() { try { return window.parent !== window && window.parent.learnApi || null; } catch { return null; } }
 async function saveOut(bytes, name, tool = 'shorts') { // tool 이 학습 대상이 아니면(주제별 정리) 저장만 한다
   const LA = learnApi(); // 프로그램 안: 저장 창은 프로그램이 띄우고, 만든 내용을 학습용으로 기록해 둔다
-  if (LA && !window.__testSave) { const r = await LA.save({ tool, client: '공통', name, bytes, base: name.replace(/_\d{6}\.prproj$/i, ''), meta: st.saveMeta || null }); return r.canceled ? '저장을 취소했습니다. 버튼을 다시 누르면 다시 만듭니다.' : r.path + ' 에 저장했습니다. 프리미어에서 고쳐 저장하면 다음에 이 편집기를 열 때 고친 내용을 배웁니다.'; }
+  if (LA && !window.__testSave) { const r = await LA.save({ tool, client: '공통', name, bytes, base: name.replace(/_\d{6}\.prproj$/i, ''), meta: st.saveMeta || null }); st.lastSaved = r.canceled ? null : r.path; return r.canceled ? '저장을 취소했습니다. 버튼을 다시 누르면 다시 만듭니다.' : r.path + ' 에 저장했습니다. 프리미어에서 고쳐 저장하면 다음에 이 편집기를 열 때 고친 내용을 배웁니다.'; }
   if (window.showSaveFilePicker) { try { const h = await window.showSaveFilePicker({ suggestedName: name, types: [{ description: 'Premiere Pro 프로젝트', accept: { 'application/octet-stream': ['.prproj'] } }] }); const w = await h.createWritable(); await w.write(bytes); await w.close(); return name + ' 로 저장했습니다.'; } catch (e) { if (e && e.name === 'AbortError') return '저장을 취소했습니다. 버튼을 다시 누르면 다시 만듭니다.'; } }
   if (st.save) { const zn = name.replace(/\.prproj$/i, '') + '.zip'; await st.save.save({ filename: zn, data: zipStore(name, bytes) }); return zn + ' 로 받았습니다. 압축을 풀면 ' + name + ' 이 나옵니다.'; }
   const a = el('a', { href: URL.createObjectURL(new Blob([bytes])), download: name }); document.body.append(a); a.click(); a.remove(); return name + ' 로 받았습니다.';

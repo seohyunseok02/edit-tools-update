@@ -53,6 +53,23 @@
     if (dl.length) writeText(cdir2.fsName + '/cands.txt', dl.join('\n'));
     return finish('디자인 미리보기 ' + dl.length + '장을 뽑았습니다.' + (derr ? ' (실패: ' + derr + ')' : ''));
   }
+  // 음성 내보내기 모드(기획쇼츠 탭): 확장자 칸에 "audio:시퀀스이름" (URI 인코딩) 이 온다. 그 시퀀스 전체를 프리미어에 깔린 MP3 사전 설정으로 프로젝트 옆에 "_mp3.mp3" 로 뽑는다
+  if (/^audio:/.test(String(cfg['확장자'] || ''))) {
+    var aname = decodeURIComponent(String(cfg['확장자']).slice(6)), aseq = null, apre = null, roots = [], ai;
+    for (i = 0; i < seqs.numSequences; i++) if (seqs[i].name === aname) aseq = seqs[i];
+    if (!aseq) return finish('프로젝트에서 "' + aname + '" 시퀀스를 찾지 못했습니다.');
+    var REL = '/MediaIO/systempresets/3F3F3F3F_4D503320/', NAMES = ['MP3 192kbps High Quality.epr', 'MP3 256kbps High Quality.epr', 'MP3 128kbps.epr'];
+    try { if (Folder.appPackage) roots.push(Folder.appPackage.fsName); } catch (e5) {}
+    var adobe = new Folder('C:/Program Files/Adobe'), subs = adobe.exists ? adobe.getFiles(function (f) { return f instanceof Folder && /Premiere Pro/i.test(f.name); }) : [];
+    subs.sort(function (a, b) { return a.name < b.name ? 1 : -1; }); for (ai = 0; ai < subs.length; ai++) roots.push(subs[ai].fsName); // 새 버전부터
+    for (ai = 0; ai < roots.length && !apre; ai++) for (k = 0; k < NAMES.length && !apre; k++) { var pf = new File(roots[ai] + REL + NAMES[k]); if (pf.exists) apre = pf; }
+    if (!apre) return finish('프리미어의 MP3 내보내기 사전 설정을 찾지 못했습니다. 프리미어에서 직접 mp3로 내보내 주세요.');
+    var aout = new File(projFile.parent.fsName + '/' + projFile.name.replace(/\.prproj$/i, '') + '_mp3.mp3');
+    app.project.openSequence(aseq.sequenceID); app.project.activeSequence = aseq;
+    var ar = String(aseq.exportAsMediaDirect(aout.fsName, apre.fsName, app.encoder.ENCODE_ENTIRE));
+    if (!aout.exists) return finish('mp3를 내보내지 못했습니다: ' + ar);
+    say('저장=' + aout.fsName); return finish('시퀀스 "' + aname + '" 전체를 mp3로 내보냈습니다.');
+  }
   // 시퀀스: 클립이 가장 많은 시퀀스(본편)를 쓴다
   var seq = null, best = -1;
   for (i = 0; i < seqs.numSequences; i++) { var cnt = 0, vt = seqs[i].videoTracks; for (k = 0; k < vt.numTracks; k++) cnt += vt[k].clips.numItems; if (cnt > best) { best = cnt; seq = seqs[i]; } }
