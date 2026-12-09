@@ -321,6 +321,8 @@ function fbReplace(b, newText, oldText) {
   return out;
 }
 /* 한 레이어의 글자는 서식이 바뀌는 곳마다 여러 조각으로 저장될 수 있다. 레이어 이름과 맞춰 화면 순서대로 돌려준다. */
+/* 조각 사이에 공백만 든 서식 조각이 따로 있는지 (textParts 는 공백 조각을 빼고 돌려주므로, 화면에는 띄어 보이는데 조각을 이으면 붙어 버린다) */
+function partGaps(b, parts) { const all = fbParse(b).strings.map(s => s.text); let at = -1; const idx = parts.map(p => (at = all.indexOf(p, at + 1))); return parts.map((_, i) => i + 1 < parts.length && idx[i] >= 0 && idx[i + 1] > idx[i] && all.slice(idx[i] + 1, idx[i + 1]).some(t => t.length && !t.trim())); }
 function textParts(b, inst) {
   const P = fbParse(b); const norm = t => t.replace(/[\r\n]+/g, ' ').trim(); const name = norm(inst || '');
   if (name) {
@@ -423,7 +425,7 @@ class Proj {
       const mn = txt(ch(c, 'MatchName'));
       if (mn === 'AE.ADBE Text') {
         const p0 = this.params(c)[0]; const L = { comp: c, param: p0, text: null, parts: [], off: txt(ch(c, 'Component', 'Bypass')) === 'true', font: '' };
-        try { const bb = this.blob(p0); L.parts = textParts(bb, txt(ch(c, 'Component', 'InstanceName'))); L.text = L.parts.join(''); L.font = fbFont(bb, L.parts); } catch (e) { L.err = String(e.message || e); }
+        try { const bb = this.blob(p0); L.parts = textParts(bb, txt(ch(c, 'Component', 'InstanceName'))); L.gaps = partGaps(bb, L.parts); L.text = L.parts.join(''); L.font = fbFont(bb, L.parts); } catch (e) { L.err = String(e.message || e); }
         o.layers.push(L);
       } else if (mn === 'AE.ADBE Motion' && !o.motion) {
         const ps = this.params(c); const sk = txt(ch(ps[0], 'StartKeyframe')).split(',')[1] || '0.5:0.5'; const xy = sk.split(':').map(Number);
@@ -615,8 +617,7 @@ class Proj {
     // 영문·숫자 한 글자뿐인 조각("0", "X")은 텍스트 데이터에서 글자로 읽히지 않아 넣기에 실패한다. 앞 조각 끝의 띄어쓰기를 가져오고, 없으면(직접 준 조각이 아닐 때만) 뒤에 한 칸을 붙인다.
     for (let i = 0; i < segs.length; i++) { const s = segs[i]; if (s.length !== 1 || s === ' ' || s.charCodeAt(0) > 127) continue; const pv = i > 0 ? segs[i - 1] : ''; if (pv.length > 1 && pv.endsWith(' ')) { segs[i - 1] = pv.slice(0, -1); segs[i] = ' ' + s; } else if (!given) segs[i] = s + ' '; }
     // 디자인에 공백만 든 서식 조각이 따로 있는 경계("앞" | " " | "강조")는 그 조각이 띄어쓰기 역할을 한다. 앞뒤 조각의 띄어쓰기까지 두면 두 칸이 되므로 뺀다
-    const all = fbParse(this.blob(L.param)).strings.map(s => s.text); let at = -1; const idx = parts.map(p => (at = all.indexOf(p, at + 1)));
-    const gapRun = parts.map((_, i) => i + 1 < parts.length && idx[i] >= 0 && idx[i + 1] > idx[i] && all.slice(idx[i] + 1, idx[i + 1]).some(t => t.length && !t.trim()));
+    const gapRun = partGaps(this.blob(L.param), parts);
     gapRun.forEach((g, i) => { if (!g) return; if (segs[i].length > 1) segs[i] = segs[i].replace(/ +$/, ''); if (segs[i + 1] && segs[i + 1].length > 1) segs[i + 1] = segs[i + 1].replace(/^ +/, ''); });
     text = segs.map((s, i) => s + (gapRun[i] ? ' ' : '')).join('');
     // 같은 글자의 조각이 섞이지 않게 먼저 임시 표식으로 바꾼 뒤 실제 글자를 넣는다
@@ -624,7 +625,7 @@ class Proj {
     this.writeBlob(L.param, nb);
     const inst = ch(L.comp, 'Component', 'InstanceName');
     if (inst) inst.textContent = text.replace(/[\r\n]+/g, ' ').trim();
-    L.text = text; L.parts = segs.slice();
+    L.text = text; L.parts = segs.slice(); L.gaps = gapRun.slice();
   }
   /* 복제본의 텍스트 레이어 (info 캐시를 쓰지 않고 새로 읽는다) */
   layersOf(ti) { this._info.delete(ti.getAttribute('ObjectID')); return this.info(ti).layers; }
@@ -2262,7 +2263,8 @@ if (typeof window !== 'undefined') window.Engine = Engine;
   const remember = s => { try { localStorage.setItem(key, JSON.stringify(hist().concat([s]).slice(-20))); } catch (e) {} };
   const typical = () => { const h = hist().slice().sort((a, b) => a - b); return h.length ? h[h.length >> 1] : 0; };
   const mmss = s => { s = Math.max(0, Math.round(s)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
-  let active = 0, t0 = 0, timer = null, box = null, hideT = null;
+  let active = 0, t0 = 0, timer = null, box = null, hideT = null, doneT = null, n = 0; // n: 이번 일에서 보낸 요청 수
+  const GRACE = 5000; // 요청을 나눠 보내는 편집기(맞춤법 4천 자씩, 편마다 문구)는 하나 끝나고 곧 다음을 보낸다 → 잠깐 기다려 더 없을 때만 완료
   function ensure() {
     if (box) return box; const d = document; if (!d.body) return null;
     const st = d.createElement('style'); st.textContent = `
@@ -2286,16 +2288,21 @@ if (typeof window !== 'undefined') window.Engine = Engine;
   }
   function paint() {
     const b = ensure(); if (!b) return; const el = (Date.now() - t0) / 1000, ty = typical();
-    b.querySelector('.t').textContent = 'GPT가 쓰는 중…' + (active > 1 ? ` (${active}건)` : '');
+    b.querySelector('.t').textContent = 'GPT가 쓰는 중…' + (active > 1 ? ` (${active}건)` : n > 1 ? ` (${n}번째)` : '');
     b.querySelector('.s').textContent = ty ? `${mmss(el)} 지남 · 보통 ${mmss(ty)} 걸려요` + (el > ty * 1.5 ? ' · 평소보다 오래 걸리는 중' : '') : `${mmss(el)} 지남 · 보통 1~3분 걸려요`;
     b.querySelector('.bar i').style.width = Math.min(95, ty ? el / ty * 100 : el / 120 * 100) + '%';
   }
   function start() {
-    if (active++ === 0) { t0 = Date.now(); clearTimeout(hideT); const b = ensure(); if (b) { b.className = ''; b.hidden = false; } paint(); clearInterval(timer); timer = setInterval(paint, 1000); }
+    if (active++ === 0 && doneT) { clearTimeout(doneT); doneT = null; n++; paint(); return; } // 앞 요청이 끝난 직후 이어서 온 요청: 같은 일로 본다
+    if (active === 1) { t0 = Date.now(); n = 1; clearTimeout(hideT); const b = ensure(); if (b) { b.className = ''; b.hidden = false; } paint(); clearInterval(timer); timer = setInterval(paint, 1000); }
     else paint();
   }
   function finish(ok, err) {
-    if (--active > 0) return paint(); clearInterval(timer); const secs = (Date.now() - t0) / 1000; if (ok) remember(secs);
+    if (--active > 0) return paint();
+    clearTimeout(doneT); if (ok) { doneT = setTimeout(() => { doneT = null; if (!active) done(true); }, GRACE); return; } done(false, err);
+  }
+  function done(ok, err) {
+    clearInterval(timer); const secs = (Date.now() - t0) / 1000; if (ok) remember(secs);
     const b = ensure(); if (b) {
       b.className = ok ? 'done' : 'fail'; b.hidden = false; b.querySelector('.t').textContent = ok ? '완료되었습니다' : 'GPT 응답을 받지 못했습니다';
       b.querySelector('.s').textContent = ok ? `${mmss(secs)} 걸렸어요. 아래에서 결과를 확인하세요.` : (err && err.message ? err.message.slice(0, 80) : '화면의 오류 안내를 확인하세요.');
