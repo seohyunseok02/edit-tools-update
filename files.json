@@ -2,12 +2,12 @@
  {
   "path": "hub.html",
   "size": 109911,
-  "sha256": "1fd5d167adf79b07ff687f482018413709bc59853465170ea1505985faebd3bb"
+  "sha256": "ace34bd48b21912ac85d14080a124993839aafd69d71467ca654d8b16370a6c2"
  },
  {
   "path": "pages/calc.html",
-  "size": 83917,
-  "sha256": "7379a83101c18a6935590203667adeb30fb56150f60dee78d18d6fa6eefde981"
+  "size": 84995,
+  "sha256": "fa9662f79f4d405045cb1ab472d75d62bd71c733ec71153b163e8adfbc17cf30"
  },
  {
   "path": "pages/cut.html",
@@ -101,8 +101,8 @@
  },
  {
   "path": "pages/vlog.html",
-  "size": 252064,
-  "sha256": "8cfccb180470f073f19a7e7e468dfaa823f33411df64028b486a3fdf92ed6f56"
+  "size": 258120,
+  "sha256": "d50bb55d96104fa9e5b777db2130078c7b34ba46f543e6f55cfdecf62af8c42b"
  },
  {
   "path": "thumb/jpg.epr",
@@ -136,7 +136,7 @@
  },
  {
   "path": "version.json",
-  "size": 124,
-  "sha256": "b1d67f50c204a97b1472a7c9cf7bf3ec305f450908a9812cffb1416b89a3a1f0"
+  "size": 182,
+  "sha256": "9a6ca407fc1cb891f8a6350a0dcd977ef57e0cef3c3482c092c61824b8fc96b0"
  }
 ]
