@@ -209,9 +209,14 @@ const CALC = {
   statedTime(text, posted, notBefore) {
     const m = /(\d{1,2})\s*(?:시(?!간)|:)\s*(반|\d{1,2})?/.exec(String(text || '')); if (!m) return null;
     const h = +m[1], mi = m[2] === '반' ? 30 : +(m[2] || 0); if (h > 24 || mi > 59) return null;
-    const c = (h < 12 ? [h, h + 12] : [h]).map(H => new Date(posted.getFullYear(), posted.getMonth(), posted.getDate(), H, mi))
-      .filter(d => d - posted <= 30 * 60000 && (!notBefore || d > notBefore)).sort((a, b) => b - a);
-    return c[0] || null;
+    // 퇴근을 다음 날 적은 경우("어제 7시 퇴근"): 출근한 날의 시각을 먼저 본다
+    const days = [posted]; if (notBefore && iso(notBefore) !== iso(posted)) days.unshift(notBefore);
+    for (const day of days) {
+      const c = (h < 12 ? [h, h + 12] : [h]).map(H => new Date(day.getFullYear(), day.getMonth(), day.getDate(), H, mi))
+        .filter(d => d - posted <= 30 * 60000 && (!notBefore || d > notBefore)).sort((a, b) => b - a);
+      if (c[0]) return c[0];
+    }
+    return null;
   },
   /* 하루 기록 → { start, end, work(ms), over(ms), note } */
   workDay(inMsg, outMsg, opt) {
