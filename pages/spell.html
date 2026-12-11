@@ -86,11 +86,14 @@ details summary{cursor:pointer;color:var(--mute);font-size:13px}
       <div class="kv" style="margin-top:8px">
         <div class="row"><label for="fbSrc" style="flex:0 0 auto">누가 준 지적</label><select id="fbSrc"><option value="lead">팀장님</option><option value="client">업체</option></select><span class="note">프로젝트를 넣어 두면 지적한 자리를 찾아 3번 목록에도 올립니다.</span></div>
         <textarea id="fbIn" rows="5" placeholder="받은 지적을 그대로 붙여넣으세요. 시간코드가 없어도 됩니다.&#10;예) 00:00:38:06 안 넣느니만 못하죠&#10;예) 말자막 '요녀석'이 요 / 녀석으로 나뉘어 나와요"></textarea>
-        <div class="actions"><button class="pri" id="btnFb">지적 읽기</button><button id="btnFbAll" title="지적을 읽어 자리를 찾은 것을 모두 고치고, 배우고, 고친 프로젝트 파일까지 한 번에 만듭니다. 지적으로 찾은 곳만 고칩니다.">읽고 바로 고친 프로젝트 받기</button><span class="note" id="fbState"></span></div>
+        <div class="actions"><button class="pri" id="btnFb">지적 읽기</button><button id="btnFbAll" title="지적을 읽어 자리를 찾은 것을 모두 고치고, 배우고, 고친 프로젝트 파일까지 한 번에 만듭니다. 지적으로 찾은 곳만 고칩니다.">읽고 바로 고친 프로젝트 받기</button><button id="btnFbCopy" type="button" hidden title="반영 결과를 슬랙 스레드에 붙여넣을 답장 글로 복사합니다">슬랙 답장용 복사</button><span class="note" id="fbState"></span></div>
         <div id="fbList" style="display:flex;flex-direction:column;gap:6px"></div>
         <div class="actions" id="fbSaveRow" hidden><button class="pri" id="btnFbSave">체크한 것 고치기 + 배우기</button><span class="note" id="fbSaveState"></span></div>
       </div>
     </details>
+    <div class="kv" id="slBox" hidden style="margin-top:10px"><div class="row"><b style="flex:0 0 auto">슬랙 자동 반영</b><span class="note" id="slInfo" style="flex:1"></span><button id="slOpen" type="button">슬랙 연결 설정</button></div>
+      <p class="note">켜 두면 슬랙 채널에 "바이탈 2순위 수정사항"처럼 업체·순위가 든 메시지가 올 때, 그 업체·순위의 가장 최근 프로젝트를 찾아 이 화면과 똑같이 고친 새 파일을 원본 옆에 만들고 스레드에 결과를 답합니다. 새 설치 파일을 깔지 않은 PC는 반자동입니다: 온 수정사항이 아래에 뜨면 <b>프로젝트 골라 반영</b>을 누르고 프로젝트와 저장 위치만 고르면, 고친 뒤 스레드에 답합니다.</p>
+      <div id="slQ" style="display:flex;flex-direction:column;gap:6px"></div></div>
     <details id="finalBox" hidden><summary id="finalSum">납품 전 최종 점검</summary>
       <p class="note">AI 없이 프로젝트만 보고 바로 찾는 실수들입니다: 남은 견본 글자, 빈 글자, 이 PC에 없는 글꼴, 검은 화면, 깜빡이는·너무 긴 말자막, 소제목 번호. 맞춤법은 2번에서 검사합니다.</p>
       <div id="finalList" class="all"></div>
@@ -2192,7 +2195,7 @@ function relinkFonts(P, map) {
   }
   return { layers, skipped, count };
 }
-const Engine = { __pts: (S, n, W, H) => { const g = gfxOf(S, n); return g.layers.map(L => { const q = xyOf(L.pos); return gfxFwd(g, q[0], q[1], W, H); }); }, TICKS, relinkFonts, hubGpt, cutCompare, splitTwo,showGuide, ST, subtimeDiff, subtimeLearned, learnSubtimeFromProject, unzipEntry, cutTimes, runTiming, parseCaptionXml, parseVrew, energyEnvelope, estimateOffset, alignEojeol, ruleSegments, checkSegments, timeSegments, writeCaptionXml, srtOf, tcOf, analyzeChapterTpl, readTransStyle, buildChapters, Proj, analyzeMid, analyzeShorts, transcript, buildShort, addMarker, layerTexts, baseName, sec, fbText, spokenLines, hookLen, analyzeTemplate, learnStyle, mergeStyles, buildFx, lcsAlign, analyzeExtractTpl, buildExtract, foreignMedia, guessTplFolder, cleanFolder, fixMediaPaths, buildHighlight, fxRules, fxRuleCheck, fxRuleApply, capTrim, unitFix, capFixPrompt, capApplyFix, capXml, gptUrl, gptSetup, buildCut, CUT_STRENGTH, cutVoices, cutUnits, cutRules, cutKeep, cutBoundaries, docxText, readTranscript, layerX };
+const Engine = { __pts: (S, n, W, H) => { const g = gfxOf(S, n); return g.layers.map(L => { const q = xyOf(L.pos); return gfxFwd(g, q[0], q[1], W, H); }); }, TICKS, relinkFonts, hubGpt, cutCompare, splitTwo,showGuide, ST, subtimeDiff, subtimeLearned, learnSubtimeFromProject, unzipEntry, cutTimes, runTiming, parseCaptionXml, parseVrew, energyEnvelope, estimateOffset, alignEojeol, ruleSegments, checkSegments, timeSegments, writeCaptionXml, srtOf, tcOf, analyzeChapterTpl, readTransStyle, buildChapters, Proj, analyzeMid, analyzeShorts, transcript, buildShort, addMarker, addVideoTrack, layerTexts, baseName, sec, fbText, spokenLines, hookLen, analyzeTemplate, learnStyle, mergeStyles, buildFx, lcsAlign, analyzeExtractTpl, buildExtract, foreignMedia, guessTplFolder, cleanFolder, fixMediaPaths, buildHighlight, fxRules, fxRuleCheck, fxRuleApply, capTrim, unitFix, capFixPrompt, capApplyFix, capXml, gptUrl, gptSetup, buildCut, CUT_STRENGTH, cutVoices, cutUnits, cutRules, cutKeep, cutBoundaries, docxText, readTranscript, layerX };
 if (typeof window !== 'undefined') window.Engine = Engine;
 
 /* ---------- GPT 기다림 표시 (모든 편집기 공통) ----------
@@ -2284,7 +2287,7 @@ function hookDrop(id, fileId, fn) {
   d.ondragover = e => { e.preventDefault(); d.classList.add('over'); }; d.ondragleave = () => d.classList.remove('over');
   d.ondrop = e => { e.preventDefault(); d.classList.remove('over'); const xs = [...e.dataTransfer.files]; if (xs.length) fn(xs); };
 }
-hookDrop('dropM', 'fileM', async files => openProject(new Uint8Array(await files[0].arrayBuffer()), files[0].name).catch(() => {}));
+hookDrop('dropM', 'fileM', async files => { st.srcPath = null; try { await openProject(new Uint8Array(await files[0].arrayBuffer()), files[0].name); } catch { return; } if (st.slItem && st.slDone) { await $('btnFbAll').onclick(); await st.slDone(); } });
 async function openProject(bytes, name) {
   show('err1', ''); $('nameM').textContent = name + ' 여는 중…'; await new Promise(r => setTimeout(r, 30));
   try {
@@ -2462,6 +2465,7 @@ function fbPrompt(notes) {
 - now: 맞게 고친 것.
 - k: "맞춤법"(어디에 나와도 늘 이렇게 고침: 됬다→됐다, 몇일→며칠) / "문맥"(이 문장에서만 맞음: 받아쓰기가 잘못 들은 말, 빠진 낱말) / "나누기"(글자는 맞는데 자막이 엉뚱한 자리에서 나뉨) / "작업"(자막 글자 고침이 아닌 편집 작업: 판서·자료화면·효과·화살표·표기·컷·소리 등) / "기타"
 - "작업"이면 was·now·fixed는 빈 문자열로 두고 t(지적에 적힌 시간코드 그대로, 예 "4:31", 없으면 "")와 memo(무엇을 해야 하는지 지적의 말을 살려 한두 문장)를 적어라. 한 시간코드의 지적은 하나로 묶어라.
+- "작업" 중에 새 그림(이미지·일러스트·아이콘·도식·그래픽)을 만들어 넣으라는 요청이면 img에 그 그림을 그릴 설명을 영어로 적어라(영상 위에 얹을 깔끔한 의료·설명용 일러스트, 글자 없이, 단색 배경). 그림을 만들라는 요청이 아니면 img는 빼라.
 ${st.uniq.length ? `- n: 지적이 가리키는 [자막] 번호. 시간코드는 최종 영상 기준이라 [자막] 시각과 다를 수 있으니 글자로 찾아라. 못 찾으면 -1.
 - fixed: n을 찾았으면 그 줄 전체를 고친 문장("↵" "¦" 표시는 그대로 둔다). "나누기"면 빈 문자열.` : ''}
 아래 모양의 JSON만 답하라. {"items":[{"n":3,"was":"않느니만","now":"안 넣느니만","k":"문맥","fixed":"안 넣느니만 못하죠"},{"n":-1,"was":"","now":"","k":"작업","fixed":"","t":"5:00","memo":"'꼬매는거야 여기를' 부분 자료화면 표에도 같은 효과 넣기"}]}
@@ -2478,7 +2482,7 @@ $('btnFb').onclick = async () => {
   $('btnFb').disabled = false;
 };
 function applyFb(j) {
-  st.fb = ((j && j.items) || []).map(x => ({ n: Number.isInteger(+x.n) ? +x.n : -1, was: String(x.was || '').trim(), now: String(x.now || '').trim(), k: String(x.k || '기타'), fixed: String(x.fixed || ''), t: String(x.t || '').trim(), memo: String(x.memo || '').trim() }))
+  st.fb = ((j && j.items) || []).map(x => ({ n: Number.isInteger(+x.n) ? +x.n : -1, was: String(x.was || '').trim(), now: String(x.now || '').trim(), k: String(x.k || '기타'), fixed: String(x.fixed || ''), t: String(x.t || '').trim(), memo: String(x.memo || '').trim(), img: x.k === '작업' ? String(x.img || '').trim() : '' }))
     .filter(x => x.k === '나누기' || (x.k === '작업' ? x.memo : x.was && x.now && x.was !== x.now)).map(x => Object.assign(x, x.k === '작업' ? { sec: tcSec(x.t) } : {}, { on: x.k !== '나누기', always: x.k === '맞춤법' }));
   const nw = st.fb.filter(x => x.k === '작업').length;
   $('fbState').textContent = st.fb.length ? `지적 ${st.fb.length}개를 읽었습니다${nw ? ` (그중 편집 작업 ${nw}개는 고친 프로젝트에 마커로 찍습니다)` : ''}. 맞는지 보고 "체크한 것 고치기 + 배우기"를 누르세요.` : '지적에서 고칠 말을 찾지 못했습니다. 틀린 말과 맞는 말이 보이게 적어 주세요.'; drawFb(); renderFixes();
@@ -2500,6 +2504,70 @@ function drawFb() {
       x.k === '나누기' ? null : el('label', { class: 'note' }, al, ' 어디에 나와도 늘 이렇게 고치기 (끄면 비슷한 문맥일 때만 AI가 참고)'))));
   });
 }
+/* 그림 넣기: 프로젝트에 있는 그림 클립 하나를 본떠, 새 그림 파일을 가리키는 마스터클립·미디어를 통째로 새로 만들고 맨 위 새 트랙에 깐다.
+   shortcut: 프리미어가 그림 크기를 다시 읽기 전까지는 FrameRect를 우리가 적은 값으로 본다. 프리미어에서 열어 확인한 뒤에만 믿을 것 */
+function putImages(M, sq, list) {
+  const ch = (n, tag) => n && [...n.children].find(c => c.tagName === tag);
+  const items = sq.vtracks.flatMap(t => M.items(t)).map(n => M.info(n)).filter(o => o.kind === 'image' && o.masterUid);
+  const donor = items.find(o => /\.png$/i.test(o.media) && o.motion) || items.find(o => o.motion) || items[0];
+  if (!donor) throw new Error('본뜰 그림 클립이 프로젝트에 없어 그림은 폴더에만 저장했습니다. 프리미어에서 직접 넣어 주세요');
+  const refs = n => [...n.querySelectorAll('[ObjectRef],[ObjectURef]')].map(e => M.deref(e)).filter(Boolean);
+  const cpi = [...M.root.children].find(p => p.tagName === 'ClipProjectItem' && p.querySelector(`MasterClip[ObjectURef="${donor.masterUid}"]`)); if (!cpi) throw new Error('본뜰 그림의 프로젝트 항목을 찾지 못했습니다');
+  const { clip: dClip } = M.clipEl(donor.node), dSrc = M.deref(dClip.getElementsByTagName('Source')[0]);
+  const STOP = /TrackItem$|^Sequence$|^BinProjectItem$|^RootProjectItem$/, set = [], seen = new Set(), st0 = [cpi];
+  while (st0.length) { const n = st0.pop(); if (seen.has(n)) continue; seen.add(n); if (n !== cpi && (STOP.test(n.tagName) || (n.tagName === 'ClipProjectItem'))) continue; set.push(n); st0.push(...refs(n)); }
+  if (!set.includes(dSrc)) throw new Error('본뜰 그림의 미디어 연결을 찾지 못했습니다');
+  const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, BS = String.fromCharCode(92), uids = [];
+  let track = null, n = 0; const seqW = sq.w, seqH = sq.h;
+  for (const x of list) {
+    const idm = new Map(), um = new Map(), made = new Map();
+    for (const o of set) { const id = o.getAttribute('ObjectID'), u = o.getAttribute('ObjectUID'); if (id) idm.set(id, String(++M.maxId)); if (u) um.set(u, crypto.randomUUID()); }
+    for (const o of set) {
+      const c = o.cloneNode(true), id = o.getAttribute('ObjectID'), u = o.getAttribute('ObjectUID');
+      if (id) c.setAttribute('ObjectID', idm.get(id)); if (u) c.setAttribute('ObjectUID', um.get(u));
+      for (const r of c.querySelectorAll('[ObjectRef]')) { const v = idm.get(r.getAttribute('ObjectRef')); if (v) r.setAttribute('ObjectRef', v); }
+      for (const r of c.querySelectorAll('[ObjectURef]')) { const v = um.get(r.getAttribute('ObjectURef')); if (v) r.setAttribute('ObjectURef', v); }
+      for (const e of c.querySelectorAll('ID,ClipID')) if (UUID.test(e.textContent.trim())) e.textContent = crypto.randomUUID();
+      M._append(c); M._fixHashes(c, null); made.set(o, c);
+    }
+    const name = x.file.split(BS).pop();
+    for (const c of made.values()) {
+      if (c.tagName === 'Media') { for (const t of ['FilePath', 'ActualMediaFilePath']) for (const e of c.getElementsByTagName(t)) e.textContent = x.file; for (const e of c.getElementsByTagName('RelativePath')) e.textContent = x.rel; for (const e of c.getElementsByTagName('Title')) e.textContent = name; }
+      if (/VideoStream$/.test(c.tagName)) for (const e of c.getElementsByTagName('FrameRect')) e.textContent = `0,0,${x.w},${x.h}`;
+      for (const e of c.getElementsByTagName('Name')) if (e.parentNode && /ProjectItem$|MasterClip|^Clip$/.test(e.parentNode.tagName)) e.textContent = name;
+    }
+    const nmc = made.get(M.deref(ch(cpi, 'MasterClip'))), nsrc = made.get(dSrc);
+    const ti = M.cloneClip(donor.node), { sub, clip } = M.clipEl(ti);
+    ch(sub, 'MasterClip').setAttribute('ObjectURef', nmc.getAttribute('ObjectUID')); const sn = ch(sub, 'Name'); if (sn) sn.textContent = name;
+    clip.getElementsByTagName('Source')[0].setAttribute('ObjectRef', nsrc.getAttribute('ObjectID'));
+    const a = Math.round(x.sec * T), b = a + Math.round(4 * T); M.setTimes(ti, a, b, 0);
+    const m = M.ensureMotion(ti); if (m) { M.setPos(m.pos, 0.5, 0.5); const want = Math.min(seqW / x.w, seqH / x.h) * 100 * 0.8; M.scaleParam(m.scale, want / (m.s || 100)); }
+    if (!track) track = E.addVideoTrack(M, sq.node);
+    M.addToTrack(track, [ti]); uids.push(made.get(cpi).getAttribute('ObjectUID')); n++;
+  }
+  M.addBin('수정 이미지', uids);
+  return n;
+}
+/* 그림 만들기: "작업" 지적 중 img가 있는 것을 GPT(OmniRoute)로 그리고, 원본 프로젝트 폴더의 "수정이미지" 폴더에 저장한다(폴더는 사람이 한 번 고른다) */
+async function makeImages() {
+  const list = marks().filter(x => x.img); if (!list.length) return 0;
+  if (!st.srcPath) { $('fbState').textContent = `그림 요청 ${list.length}개가 있습니다. 그림까지 넣으려면 프로젝트를 끌어다 놓지 말고 칸을 눌러 골라 주세요(파일 위치를 알아야 합니다). 이번에는 마커만 찍습니다.`; await new Promise(r => setTimeout(r, 1500)); return 0; }
+  const BS = String.fromCharCode(92), dir = st.srcPath.split(BS).slice(0, -1).join(BS), pname = st.srcPath.split(BS).pop(), sq = st.seqs[+$('seqSel').value].s, size = sq.w >= sq.h ? '1536x1024' : '1024x1536';
+  let done = 0;
+  for (const [i, x] of list.entries()) {
+    $('fbState').textContent = `그림 ${i + 1}/${list.length} 만드는 중… (한 장에 30초쯤)`;
+    try { const j = await gptFetch('images/generations', { model: 'codex/gpt-image-2', prompt: x.img, n: 1, size }), b = j.data && j.data[0] && j.data[0].b64_json; if (!b) throw new Error('그림을 받지 못했습니다');
+      x.png = Uint8Array.from(atob(b), c => c.charCodeAt(0)); const [w, h] = size.split('x').map(Number); x.w = w; x.h = h; } catch (e) { x.imgErr = e.message; }
+  }
+  const got = list.filter(x => x.png); if (!got.length) { $('fbState').textContent = '그림을 만들지 못했습니다: ' + list[0].imgErr; await new Promise(r => setTimeout(r, 1500)); return 0; }
+  $('fbState').textContent = `그림 ${got.length}장을 만들었습니다. 저장 창에서 이 폴더를 골라 주세요: ${dir}`;
+  let root; try { root = await window.showDirectoryPicker({ id: 'fix-img', mode: 'readwrite' }); } catch { return 0; }
+  try { await root.getFileHandle(pname); } catch { $('fbState').textContent = `고른 폴더에 ${pname}이(가) 없습니다. 원본 프로젝트가 있는 폴더(${dir})를 골라야 그림이 프로젝트에 연결됩니다. 이번에는 마커만 찍습니다.`; await new Promise(r => setTimeout(r, 2500)); return 0; }
+  const sub = await root.getDirectoryHandle('수정이미지', { create: true }), stamp = new Date().toISOString().slice(2, 16).replace(/[-T:]/g, '');
+  for (const [i, x] of got.entries()) { const fn = `수정_${Math.floor(x.sec / 60)}분${Math.round(x.sec % 60)}초_${stamp}_${i + 1}.png`, fh = await sub.getFileHandle(fn, { create: true }), wr = await fh.createWritable(); await wr.write(x.png); await wr.close();
+    x.file = dir + BS + '수정이미지' + BS + fn; x.rel = '.' + BS + '수정이미지' + BS + fn; done++; }
+  return done;
+}
 /* 읽고 바로 고친 프로젝트 받기: 지적 읽기 → 자리를 찾은 것 모두 체크 → 고치기 + 배우기 → 지적으로 찾은 곳만 고친 프로젝트 만들기 */
 $('btnFbAll').onclick = async () => {
   if (!st.M) { $('fbState').textContent = '고칠 프로젝트를 먼저 넣어 주세요.'; return; }
@@ -2511,8 +2579,9 @@ $('btnFbAll').onclick = async () => {
     await $('btnFbSave').onclick();
     const mine = st.fixes.filter(f => f.why === '검수 지적'); if (!mine.length && !mk.length) { $('fbState').textContent = '지적한 자리를 자막에서 찾지 못해 고치지 못했습니다. 아래 목록을 보고 직접 고쳐 주세요.'; return; }
     const was = st.fixes.map(f => f.on); st.fixes.forEach(f => { f.on = f.why === '검수 지적'; }); // 지적으로 찾은 곳만 고친다
+    if (FIX) await makeImages();
     st.lastMarks = 0; try { await $('btnBuild').onclick(); } finally { st.fixes.forEach((f, i) => { f.on = was[i]; }); renderFixes(); }
-    $('fbState').textContent = `지적 ${st.fb.length}개 중 ${mine.length}곳을 ` + (st.lastMarks ? `고치고 편집 작업 ${st.lastMarks}곳에 마커를 찍은` : '고친') + ` 프로젝트를 만들었습니다 (아래 4번 칸에 저장 위치).` + (miss.length ? ` 자리를 못 찾은 지적: ${miss.map(x => x.was + ' → ' + x.now).join(', ')} — 직접 고쳐 주세요.` : '') + (mk.length > st.lastMarks ? ` 마커 ${mk.length - st.lastMarks}개는 찍지 못했습니다(4번 칸 기록 참고).` : '') + (split.length ? ` 자막 나누기 지적 ${split.length}개는 글자가 아니라 나누기 문제라 자막 타이밍에서 고쳐야 합니다.` : '');
+    $('fbState').textContent = `지적 ${st.fb.length}개 중 ${mine.length}곳을 ` + (st.lastMarks ? `고치고 편집 작업 ${st.lastMarks}곳에 마커를 찍은` : '고친') + ` 프로젝트를 만들었습니다 (아래 '고친 프로젝트 받기' 칸에 저장 위치).` + (miss.length ? ` 자리를 못 찾은 지적: ${miss.map(x => x.was + ' → ' + x.now).join(', ')} — 직접 고쳐 주세요.` : '') + (mk.length > st.lastMarks ? ` 마커 ${mk.length - st.lastMarks}개는 찍지 못했습니다('고친 프로젝트 받기' 칸 기록 참고).` : '') + (split.length ? ` 자막 나누기 지적 ${split.length}개는 글자가 아니라 나누기 문제라 자막 타이밍에서 고쳐야 합니다.` : '');
   } catch (e) { $('fbState').textContent = '하지 못했습니다: ' + (e.message || e); }
   finally { $('btnFbAll').disabled = false; }
 };
@@ -2644,11 +2713,12 @@ $('btnBuild').onclick = async () => {
     } }
     const mk = marks(); let nm = 0; st.lastMarks = 0;
     if (mk.length) { const si = st.M.seqs().findIndex(s => s.node === st.seqs[+$('seqSel').value].s.node), sq = M.seqs()[si];
-      for (const x of mk) { try { E.addMarker(M, sq.node, x.sec * T, '[수정] ' + x.memo); nm++; } catch (e) { failed.push(`${tc(x.sec)} 마커 (${e.message})`); } } }
+      for (const x of mk) { try { E.addMarker(M, sq.node, x.sec * T, '[수정] ' + x.memo); nm++; } catch (e) { failed.push(`${tc(x.sec)} 마커 (${e.message})`); } }
+      const im = mk.filter(x => x.file); st.lastImgs = 0; if (im.length) { try { st.lastImgs = putImages(M, sq, im); } catch (e) { failed.push('그림 넣기 (' + e.message + ')'); } } }
     st.lastMarks = nm; $('buildState').textContent = '파일로 묶는 중…'; await new Promise(r => setTimeout(r, 30));
     const bytes = await M.encode(), d = new Date(), stamp = String(d.getFullYear()).slice(2) + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0');
     const msg = await saveOut(bytes, st.M.name.replace(/\.prproj$/i, '') + '_맞춤법_' + stamp + '.prproj');
-    $('log').textContent = [`${done}곳을 고쳤습니다.` + (nm ? ` 편집 작업 ${nm}곳에 마커를 찍었습니다 (프리미어 타임라인 위 마커, 이름이 "[수정]"으로 시작).` : ''), ...(failed.length ? ['고치지 못한 곳 (프리미어에서 직접 고쳐 주세요):', ...failed.map(x => '· ' + x)] : []), '', msg].join('\n'); $('buildState').textContent = '만들었습니다.';
+    $('log').textContent = [`${done}곳을 고쳤습니다.` + (nm ? ` 편집 작업 ${nm}곳에 마커를 찍었습니다 (프리미어 타임라인 위 마커, 이름이 "[수정]"으로 시작).` : '') + (st.lastImgs ? ` 만든 그림 ${st.lastImgs}장을 맨 위 새 트랙에 넣었습니다 (프로젝트 창 "수정 이미지" 빈).` : ''), ...(failed.length ? ['고치지 못한 곳 (프리미어에서 직접 고쳐 주세요):', ...failed.map(x => '· ' + x)] : []), '', msg].join('\n'); $('buildState').textContent = '만들었습니다.';
   } catch (er) { show('err4', '만들지 못했습니다: ' + (er.message || er.code || er)); $('buildState').textContent = ''; }
   $('btnBuild').disabled = !st.fixes.some(f => f.on) && !marks().length;
 };
@@ -2749,8 +2819,42 @@ function guideSteps() {
     ['✏️', '고칠 곳 확인하고 받기', built, on ? 'btnBuild' : 'fixes', on ? '3번 목록에서 고칠 곳만 체크돼 있는지 확인하고 <b>' + $('btnBuild').textContent + '</b>를 누르세요.' : '고칠 곳이 없거나 모두 해제돼 있습니다. 고칠 곳을 체크하세요.'],
   ], done: '받은 파일을 프리미어에서 열어 확인하세요. 고쳐 저장하면 다음부터 그 고친 내용을 배웁니다.' };
 }
+/* 수정사항 반영 탭(pages/fix.html): 같은 화면에서 지적 넣기·고친 프로젝트 받기만 보이고, 슬랙 자동 반영 상태를 같이 보여 준다 */
+const FIX = /\/pages\/fix\.html$/.test(location.pathname);
+if (FIX) {
+  document.querySelector('h1').textContent = '수정사항 반영';
+  document.querySelector('header p').textContent = '팀장님·업체에서 받은 수정사항을 그대로 붙여넣으면, 자막 글자는 고치고 판서·자료화면·효과 같은 편집 작업은 그 시간에 [수정] 마커를 찍은 새 프로젝트를 만듭니다. 원본은 바뀌지 않습니다.';
+  for (const id of ['s2', 's3', 'allBox', 'finalBox']) $(id).style.display = 'none';
+  $('s4').querySelector('.n').textContent = '2'; $('fbBox').open = true; $('fbSrc').value = 'client';
+  try { const c = JSON.parse(localStorage.getItem('slack-cfg')) || {}; $('slBox').hidden = !(c.token && c.chan); } catch {} // 슬랙 봇은 관리자 승인이 필요해 보통은 붙여넣기 방식: 연결해 둔 PC에서만 슬랙 칸을 보인다
+  const replyText = () => { const saved = $('log').textContent.trim().split('\n').pop() || '';
+    return `✅ 수정사항 반영했습니다 (${st.name})\n${$('fbState').textContent.replace(/\s*\(아래 '고친 프로젝트 받기' 칸에 저장 위치\)/, '')}` + (/ 에 저장했습니다/.test(saved) ? `\n저장: ${saved.split(' 에 저장했습니다')[0]}` : '') + (st.lastMarks ? '\n편집 작업은 프리미어 타임라인의 "[수정]" 마커 자리에서 작업하겠습니다.' : ''); };
+  const fbAll0 = $('btnFbAll').onclick;
+  $('btnFbAll').onclick = async () => { $('btnFbCopy').hidden = true; await fbAll0(); $('btnFbCopy').hidden = !/프로젝트를 만들었습니다/.test($('fbState').textContent); };
+  $('btnFbCopy').onclick = async () => { const t = replyText(); try { await navigator.clipboard.writeText(t); $('btnFbCopy').textContent = '복사했습니다 ✓'; } catch { $('log').textContent += '\n\n[슬랙 답장용]\n' + t; $('btnFbCopy').textContent = '자동 복사가 막혀 아래 기록에 띄웠습니다'; } setTimeout(() => { $('btnFbCopy').textContent = '슬랙 답장용 복사'; }, 2500); };
+  $('fbBox').querySelector('summary').textContent = '받은 수정사항 넣기 — 넣으면 다음부터 같은 실수를 하지 않게 배웁니다';
+  $('btnFb').classList.remove('pri'); $('btnFbAll').classList.add('pri');
+  const TA = (() => { try { return parent.thumbApi || null; } catch { return null; } })(); // 눌러서 고르면 파일 위치를 알 수 있다(그림을 원본 폴더에 두고 프로젝트에 연결하려면 필요)
+  if (TA) { $('dropM').onclick = async () => { const p = await TA.pick('project'); if (!p) return; try { await openProject(new Uint8Array(await TA.read(p)), p.split(String.fromCharCode(92)).pop()); st.srcPath = p; } catch { return; } if (st.slItem && st.slDone) { await $('btnFbAll').onclick(); await st.slDone(); } }; $('nameM').textContent = '눌러서 고르세요 (끌어다 놓아도 되지만, 그림 요청은 눌러서 골라야 프로젝트에 넣어집니다)'; }
+  const slInfo = () => { let c = {}; try { c = JSON.parse(localStorage.getItem('slack-cfg')) || {}; } catch {}
+    const frame = (() => { try { return !!parent.projApi; } catch { return false; } })();
+    $('slInfo').textContent = (!c.token || !c.chan ? '아직 연결 안 함' : c.on ? '켜짐 — 1분마다 확인' + (frame ? '' : ' (반자동)') + (c.err ? ' · ⚠ ' + c.err : c.ok ? ' · 마지막 확인 ' + new Date(c.ok).toLocaleTimeString() : '') : '꺼짐');
+    drawSlQ(); };
+  const SQ = () => { try { return parent.slackFix || null; } catch { return null; } };
+  let slSeen = '';
+  function drawSlQ() { const q = SQ() ? SQ().list() : [], key = q.map(x => x.ts).join() + '|' + (st.slItem ? st.slItem.ts : ''); if (key === slSeen) return; slSeen = key; const box = $('slQ'); box.textContent = '';
+    for (const x of q) { const go = el('button', { class: 'pri', text: '프로젝트 골라 반영' }), del = el('button', { text: '지우기' }), cur = st.slItem && st.slItem.ts === x.ts;
+      go.onclick = () => { st.slItem = x; $('fbIn').value = x.text; $('fbSrc').value = 'client'; $('fbState').textContent = `"${x.head}" 프로젝트를 골라 주세요.`; slSeen = ''; drawSlQ(); $('dropM').onclick(); };
+      del.onclick = () => { if (st.slItem && st.slItem.ts === x.ts) st.slItem = null; SQ().drop(x.ts); slSeen = ''; drawSlQ(); };
+      box.append(el('div', { class: 'actions' }, el('span', { class: 'note', style: 'flex:1', text: (cur ? '▶ ' : '') + new Date(x.at).toLocaleString() + ' · ' + x.head + ' — ' + x.text.split('\n').filter(l => l.trim()).slice(1, 3).join(' / ').slice(0, 120) }), go, del)); } }
+  st.slDone = async () => { // 슬랙에서 온 수정사항을 고쳐 저장까지 했으면 스레드에 답하고 목록에서 뺀다
+    const x = st.slItem, saved = $('log').textContent.trim().split('\n').pop() || ''; if (!x || !SQ() || !/저장했습니다|받았습니다/.test(saved)) return; st.slItem = null;
+    await SQ().done(x.ts, replyText()); slSeen = ''; drawSlQ(); };
+  slInfo(); setInterval(slInfo, 5000);
+  $('slOpen').onclick = () => { try { parent.hubSettings.open(); parent.document.getElementById('sSlack').scrollIntoView(); } catch { $('slInfo').textContent = '편집 도구 모음 안에서 열어야 설정할 수 있습니다.'; } };
+}
 (async () => {
-  await 0; setupModes(); E.showGuide(guideSteps);
+  await 0; setupModes(); if (!FIX) E.showGuide(guideSteps);
   try { if (window.claude && window.claude.use) { const s = await window.claude.use('sample'); if (s) st.ask = p => s.json(p, { modelTier: 'default', cache: false }); st.save = await window.claude.use('downloads'); } } catch {}
   setupModes();
   learnFromEdits().then(n => loadLearned(n)).catch(() => {});

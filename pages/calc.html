@@ -52,6 +52,10 @@ summary{cursor:pointer;color:var(--mute);font-size:13px}
 .cal .full{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
 .cal .half{background:color-mix(in srgb,var(--accent) 35%,var(--bg));border-color:var(--accent)}
 .cal .sub{background:color-mix(in srgb,#1f8a4c 30%,var(--bg));border-color:#1f8a4c}
+.cal .rsv{background:color-mix(in srgb,#8a6a1f 30%,var(--bg));border-color:#8a6a1f}
+#calMenu{position:fixed;z-index:20;display:flex;flex-direction:column;gap:2px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:4px;box-shadow:0 6px 20px rgba(0,0,0,.18)}
+#calMenu button{font:inherit;color:inherit;text-align:left;border:none;background:none;border-radius:6px;padding:6px 12px;cursor:pointer;min-height:0}
+#calMenu button:hover,#calMenu button:focus-visible,#calMenu button[aria-checked="true"]{background:var(--bg)}
 .cal .today{outline:2px solid var(--good);outline-offset:-2px}
 .cal .gap{background:none;border:none}
 .cal .who{font-size:11px;line-height:1.25;color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -82,7 +86,7 @@ summary{cursor:pointer;color:var(--mute);font-size:13px}
     <div class="calHead"><button type="button" id="calPrev" aria-label="이전 달">◀</button><b id="calTitle"></b><button type="button" id="calNext" aria-label="다음 달">▶</button><button type="button" id="calToday">오늘</button><label style="flex-direction:row;align-items:center;gap:6px;margin-left:auto"><input type="checkbox" id="calShare" checked> 팀에 내 연차 보이기</label></div>
     <div id="cal" class="cal" role="grid"></div>
     <p class="note" id="calSum"></p>
-    <p class="note">평일을 누르면 연차(1일) → 반차(0.5일) → 대체휴무(1일) → 지움 순서로 바뀝니다. 대체휴무는 연차에서 빠지지 않고 받은 대체휴무에서 빠집니다. 앞으로 쓸 날도 미리 찍어 두면 남은 연차에서 빠집니다. 빨간 날은 주말·공휴일이라 찍히지 않습니다. "팀에 내 연차 보이기"를 켜 두면 찍은 날짜(연차·반차·대체휴무)만 팀 공유 폴더에 올라가 팀원 달력에 이름이 보입니다. 남은 일수와 입사일은 올라가지 않습니다.</p>
+    <p class="note">평일을 누르면 목록이 떠서 연차(1일)·반차(0.5일)·대체휴무·예비군을 고를 수 있습니다. 대체휴무는 연차에서 빠지지 않고 받은 대체휴무에서 빠집니다. 예비군(민방위 포함)은 법으로 쉬는 날이라 어디에서도 빠지지 않고 표시만 됩니다. 앞으로 쓸 날도 미리 찍어 두면 남은 연차에서 빠집니다. 빨간 날은 주말·공휴일이라 찍히지 않습니다. "팀에 내 연차 보이기"를 켜 두면 찍은 날짜(연차·반차·대체휴무·예비군)만 팀 공유 폴더에 올라가 팀원 달력에 이름이 보입니다. 남은 일수와 입사일은 올라가지 않습니다.</p>
     <p class="note">입사일 기준, 근로기준법 제60조로 계산합니다. 1년 미만은 한 달 개근마다 1일(최대 11일, 입사 1년이 되는 날까지 사용), 1년 이상은 그해 출근율 80% 이상이면 15일, 3년차부터 2년마다 1일씩 늘어 최대 25일입니다. 출근율 80%는 채웠다고 보고 계산합니다. 반차는 0.5로 넣으세요.</p>
   </section>
 
@@ -249,8 +253,8 @@ function drawLeave() {
   const r = CALC.leave(parseD($('lvHire').value), parseD($('lvBase').value)), o = $('lvOut');
   if (!r) { o.innerHTML = '<p class="note">입사일과 기준일을 넣으세요.</p>'; return; }
   const marks = calMarks(), cal = CALC.usedIn(marks, r.from, r.to), extra = num('lvUsed'), used = cal + extra, left = r.granted - used, past = CALC.usedIn(marks, r.from, new Date(Math.min(r.to, Date.now())));
-  const subIn = num('lvSub'), subUsed = Object.values(marks).filter(v => v === SUB).length; // 대체휴무는 연차 기간과 상관없이 받은 만큼 쓴다
-  $('calSum').textContent = `이 기간(${ymd(r.from)} ~ ${ymd(r.to)}) 달력에 찍은 연차 ${cal}일 (지난 날 ${past}일, 앞으로 ${cal - past}일)` + (extra ? ` + 따로 쓴 ${extra}일` : '');
+  const rsv = Object.keys(marks).filter(k => marks[k] === RSV && parseD(k) >= r.from && parseD(k) <= r.to).length, subIn = num('lvSub'), subUsed = Object.values(marks).filter(v => v === SUB).length; // 대체휴무는 연차 기간과 상관없이 받은 만큼 쓴다
+  $('calSum').textContent = `이 기간(${ymd(r.from)} ~ ${ymd(r.to)}) 달력에 찍은 연차 ${cal}일 (지난 날 ${past}일, 앞으로 ${cal - past}일)` + (extra ? ` + 따로 쓴 ${extra}일` : '') + (rsv ? ` · 예비군 ${rsv}일 (연차에서 안 빠짐)` : '');
   o.innerHTML = `<p style="margin:0">${r.kind === 'month' ? '입사 1년 미만 · 한 달 개근마다 1일' : `근속 ${r.years}년차`} · 사용 기간 ${ymd(r.from)} ~ ${ymd(r.to)}</p>
     <div class="big">${left} <small>일 남음 (생긴 연차 ${r.granted}일 − 쓴·쓸 ${used}일)</small></div>
     ${left < 0 ? '<p class="warn">쓴 날이 생긴 연차보다 많습니다.</p>' : ''}
@@ -261,7 +265,7 @@ function drawLeave() {
     ${r.table.map(x => `<tr${r.kind === 'year' && x.y === r.years ? ' class="now"' : ''}><td>${x.y}년</td><td>${ymd(x.date)}</td><td class="num">${x.days}일</td></tr>`).join('')}</tbody></table></details>`;
 }
 /* ---------- 연차 달력 ---------- */
-const SUB = 'S', markName = v => v === SUB ? '대체휴무' : +v === 1 ? '연차' : +v === 0.5 ? '반차' : ''; // 달력 값: 1 연차, 0.5 반차, 'S' 대체휴무(연차 합계 usedIn 에서는 0으로 셈)
+const SUB = 'S', RSV = 'R', markName = v => v === SUB ? '대체휴무' : v === RSV ? '예비군' : +v === 1 ? '연차' : +v === 0.5 ? '반차' : ''; // 달력 값: 1 연차, 0.5 반차, 'S' 대체휴무, 'R' 예비군(문자 값은 연차 합계 usedIn 에서 0으로 셈)
 const calMarks = () => { try { return JSON.parse(localStorage.getItem('calc-leaveDays') || '{}'); } catch { return {}; } };
 let calMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
 /* 팀 연차: 각자 찍은 날짜만 팀 공유 폴더(leave/team)에 올리고, 팀원 것을 읽어 달력에 이름으로 보인다 */
@@ -281,13 +285,30 @@ function drawCal() {
   let h = [...'일월화수목금토'].map(w => `<div class="wd">${w}</div>`).join('') + '<div class="gap"></div>'.repeat(first);
   for (let d = 1; d <= n; d++) {
     const dt = new Date(y, m, d), k = iso(dt), holi = CALC.HOLI[k], off = !!holi || dt.getDay() === 0 || dt.getDay() === 6, v = marks[k] || 0;
-    const cls = [off ? 'off' : '', v === SUB ? 'sub' : +v === 1 ? 'full' : +v === 0.5 ? 'half' : '', k === todayK ? 'today' : ''].filter(Boolean).join(' ');
-    const others = off ? [] : team.filter(x => x.days[k] === SUB || +x.days[k]).map(x => esc(x.name) + (x.days[k] === SUB ? ' 대체' : +x.days[k] === 0.5 ? ' 반차' : ''));
+    const cls = [off ? 'off' : '', v === SUB ? 'sub' : v === RSV ? 'rsv' : +v === 1 ? 'full' : +v === 0.5 ? 'half' : '', k === todayK ? 'today' : ''].filter(Boolean).join(' ');
+    const others = off ? [] : team.filter(x => markName(x.days[k])).map(x => esc(x.name) + (x.days[k] === SUB ? ' 대체' : x.days[k] === RSV ? ' 예비군' : +x.days[k] === 0.5 ? ' 반차' : ''));
     h += `<button type="button" class="${cls}" data-k="${k}"${off ? ' disabled' : ''} aria-label="${m + 1}월 ${d}일${holi ? ' ' + holi : ''}${v ? ' ' + markName(v) : ''}${others.length ? ' · 쉬는 사람 ' + others.join(', ') : ''}"${others.length ? ` title="${others.join(', ')}"` : ''}><span class="d">${d}</span>${holi ? `<span class="tag">${holi}</span>` : ''}${v ? `<span class="tag">내 ${markName(v)}</span>` : ''}${others.slice(0, 2).map(o => `<span class="who">${o}</span>`).join('')}${others.length > 2 ? `<span class="who">외 ${others.length - 2}명</span>` : ''}</button>`;
   }
   $('cal').innerHTML = h;
-  $('cal').querySelectorAll('button[data-k]:not(:disabled)').forEach(b => b.onclick = () => { const mk = calMarks(), k = b.dataset.k, v = mk[k] || 0; if (!v) mk[k] = 1; else if (+v === 1) mk[k] = 0.5; else if (+v === 0.5) mk[k] = SUB; else delete mk[k]; localStorage.setItem('calc-leaveDays', JSON.stringify(mk)); drawCal(); drawLeave(); teamShare(); });
+  $('cal').querySelectorAll('button[data-k]:not(:disabled)').forEach(b => b.onclick = () => calMenu(b));
 }
+/* 날짜를 누르면 종류 목록: 고르면 저장, 바깥을 누르거나 Esc 면 닫는다 */
+function calMenu(b) {
+  closeCalMenu(); const k = b.dataset.k, cur = calMarks()[k] || 0, r = b.getBoundingClientRect(), m = document.createElement('div');
+  m.id = 'calMenu'; m.setAttribute('role', 'menu'); m.setAttribute('aria-label', b.getAttribute('aria-label'));
+  for (const [v, t] of [[1, '연차 (1일)'], [0.5, '반차 (0.5일)'], [SUB, '대체휴무'], [RSV, '예비군·민방위'], [0, '지우기']]) {
+    if (!v && !cur) continue; const it = document.createElement('button'); it.type = 'button'; it.setAttribute('role', 'menuitemradio'); it.setAttribute('aria-checked', String(cur === v || (+cur && +cur === v))); it.textContent = t;
+    it.onclick = () => { const mk = calMarks(); if (v) mk[k] = v; else delete mk[k]; localStorage.setItem('calc-leaveDays', JSON.stringify(mk)); closeCalMenu(); drawCal(); drawLeave(); teamShare(); const nb = $('cal').querySelector(`button[data-k="${k}"]`); if (nb) nb.focus(); };
+    m.append(it);
+  }
+  document.body.append(m); const h = m.offsetHeight, w = m.offsetWidth;
+  m.style.left = Math.max(4, Math.min(r.left, innerWidth - w - 4)) + 'px'; m.style.top = (r.bottom + h + 4 < innerHeight ? r.bottom + 4 : Math.max(4, r.top - h - 4)) + 'px';
+  m.onkeydown = e => { const its = [...m.querySelectorAll('button')], i = its.indexOf(document.activeElement); if (e.key === 'Escape') { closeCalMenu(); b.focus(); } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); its[(i + (e.key === 'ArrowDown' ? 1 : its.length - 1)) % its.length].focus(); } };
+  (m.querySelector('[aria-checked="true"]') || m.querySelector('button')).focus();
+  setTimeout(() => document.addEventListener('pointerdown', calMenuAway), 0);
+}
+function calMenuAway(e) { const m = $('calMenu'); if (m && !m.contains(e.target)) closeCalMenu(); }
+function closeCalMenu() { const m = $('calMenu'); if (m) m.remove(); document.removeEventListener('pointerdown', calMenuAway); }
 $('calPrev').onclick = () => { calMonth = new Date(calMonth.getFullYear(), calMonth.getMonth() - 1, 1); drawCal(); };
 $('calNext').onclick = () => { calMonth = new Date(calMonth.getFullYear(), calMonth.getMonth() + 1, 1); drawCal(); };
 $('calShare').checked = localStorage.getItem('calc-leaveShare') !== 'off';

@@ -236,7 +236,7 @@ nav button[hidden]{display:none}
 'use strict';
 /* 롱폼은 실제 작업 순서대로: 컷편집 → 자막 올리기(자막 타이밍) → 효과자막 → 맞춤법 → 소제목·구간 → 하이라이트 */
 const GROUPS = [['롱폼 (작업 순서)', [['cut', '컷편집'], ['subtime', '자막 타이밍'], ['fx', '효과자막'], ['spell', '맞춤법 검사'], ['subtitle', '소제목·구간'], ['highlight', '하이라이트']], true],
-  ['쇼츠', [['plan', '기획쇼츠'], ['shorts', '쇼츠'], ['extract', '추출쇼츠']]], ['브이로그', [['vlog', '브이로그 컷편집']]], ['도구', [['thumb', '썸네일 캡쳐'], ['nukki', '누끼 따기'], ['fonts', '글꼴 점검']]], ['', [['stats', '학습 현황'], ['usage', '사용 현황'], ['smoke', '흡연실'], ['omok', '오목'], ['tower', '회사 건물 쌓기'], ['defense', '강아지 풍선 막기'], ['calc', '계산기']]]];
+  ['쇼츠', [['plan', '기획쇼츠'], ['shorts', '쇼츠'], ['extract', '추출쇼츠']]], ['브이로그', [['vlog', '브이로그 컷편집']]], ['도구', [['fix', '수정사항 반영'], ['thumb', '썸네일 캡쳐'], ['nukki', '누끼 따기'], ['fonts', '글꼴 점검']]], ['', [['stats', '학습 현황'], ['usage', '사용 현황'], ['smoke', '흡연실'], ['omok', '오목'], ['tower', '회사 건물 쌓기'], ['defense', '강아지 풍선 막기'], ['calc', '계산기']]]];
 const TOOLS = GROUPS.flatMap(g => g[1]);
 const toneOf = id => GROUPS[0][1].some(t => t[0] === id) ? 'long' : GROUPS[1][1].some(t => t[0] === id) ? 'shorts' : 'tools'; // 묶음별 포인트 색
 const nav = document.querySelector('nav'), main = document.getElementById('main'), top_ = document.getElementById('top'), frames = {}, $ = id => document.getElementById(id);
@@ -460,7 +460,7 @@ async function slApi(method, params) { // 폼으로 보내면 브라우저 사�
 const slText = t => String(t || '').replace(/<(?:[^>|]*\|)?([^>]*)>/g, '$1').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 const slStamp = () => { const d = new Date(), p = n => String(n).padStart(2, '0'); return String(d.getFullYear()).slice(2) + p(d.getMonth() + 1) + p(d.getDate()) + '_' + p(d.getHours()) + p(d.getMinutes()); };
 let slBusy = false, slTimer = 0, slFrame = null;
-function slStart() { clearInterval(slTimer); slTimer = 0; const c = slCfg(); if (c.on && c.token && c.chan && window.projApi) { slTimer = setInterval(slPoll, 60000); setTimeout(slPoll, 3000); } slDraw(); }
+function slStart() { clearInterval(slTimer); slTimer = 0; const c = slCfg(); if (c.on && c.token && c.chan) { slTimer = setInterval(slPoll, 60000); setTimeout(slPoll, 3000); } slDraw(); }
 async function slPoll() {
   if (slBusy) return; slBusy = true;
   try { let c = slCfg(); if (!c.last) { slSet({ last: String(Date.now() / 1000), err: '' }); return; } // 켠 뒤에 온 메시지부터
@@ -478,6 +478,10 @@ async function slHandle(m) {
   const text = slText(m.text), head = text.split('\n').find(l => l.trim()) || '', rk = /(\d+)\s*순위/.exec(head);
   if (!rk) return; // 첫 줄에 "N순위"가 없으면 수정사항 메시지로 보지 않는다
   const log = s => { slSet({ log: [new Date().toLocaleTimeString() + ' ' + s].concat(slCfg().log || []).slice(0, 5) }); slDraw(); };
+  if (!window.projApi) { // 예전 프로그램 틀: 폴더를 뒤지거나 말없이 저장할 수 없어서, 수정사항 반영 탭에 쌓아 두고 사람이 프로젝트를 고르게 한다
+    const q = (slCfg().queue || []).filter(x => x.ts !== m.ts).concat([{ ts: m.ts, head: head.trim(), text, at: Date.now() }]); slSet({ queue: q }); slQueueDraw();
+    log('받음: ' + head.trim()); try { new Notification('수정사항이 왔습니다', { body: head.trim() + ' — 수정사항 반영 탭에서 프로젝트를 골라 주세요' }); } catch (e) {} return;
+  }
   try {
     const words = (head.slice(0, rk.index).match(/[가-힣A-Za-z0-9]{2,}/g) || []), dirs = await projApi.dirs();
     const dir = dirs.map(d => ({ d, w: words.filter(w => d.replace(/\s/g, '').includes(w)).reduce((a, w) => a + w.length, 0) })).filter(x => x.w).sort((a, b) => b.w - a.w)[0];
@@ -491,10 +495,17 @@ async function slHandle(m) {
     log('완료: ' + outName); try { new Notification('수정사항 반영', { body: outName }); } catch (e) {}
   } catch (e) { await slReply(m, '반영하지 못했습니다: ' + e.message); log('오류: ' + e.message); }
 }
+function slQueueDraw() { const n = (slCfg().queue || []).length, t = $('tab-fix'); if (t) t.querySelector('span:not(.n):not(.done)').textContent = '수정사항 반영' + (n ? ` (${n})` : ''); }
+window.slackFix = { // 수정사항 반영 탭이 쓰는 입구(예전 틀의 반자동 방식)
+  list: () => slCfg().queue || [],
+  drop(ts) { slSet({ queue: (slCfg().queue || []).filter(x => x.ts !== ts) }); slQueueDraw(); },
+  async done(ts, text) { await slReply({ ts }, text); this.drop(ts); slSet({ log: [new Date().toLocaleTimeString() + ' 답장함'].concat(slCfg().log || []).slice(0, 5) }); slDraw(); },
+};
+setTimeout(slQueueDraw, 0);
 function slDraw() {
   if (!$('slState')) return; const c = slCfg(); $('slTok').value = c.token || ''; $('slCh').value = c.chanIn || c.chan || ''; $('slOn').checked = !!c.on;
-  if (!window.projApi) { $('slState').textContent = '이 기능은 새 설치 파일(프로그램 틀 7세대)이 필요합니다. 관리자에게 새 설치 파일을 받아 설치해 주세요.'; for (const id of ['slOn', 'slRootBtn', 'slTest', 'slNow']) $(id).disabled = true; return; }
-  projApi.root().then(r => { $('slRoot').textContent = r || '(아직 안 고름)'; });
+  if (window.projApi) projApi.root().then(r => { $('slRoot').textContent = r || '(아직 안 고름)'; });
+  else { $('slRoot').textContent = '이 PC는 반자동: 메시지가 오면 "수정사항 반영" 탭에 뜨고, 프로젝트는 직접 고릅니다 (새 설치 파일을 깔면 폴더에서 알아서 찾음)'; $('slRootBtn').disabled = true; }
   $('slState').textContent = [c.on ? (slTimer ? '켜짐 — 1분마다 확인' : '켜짐 (토큰·채널을 넣어야 시작)') : '꺼짐', c.err ? '⚠ ' + c.err : c.ok ? '마지막 확인 ' + new Date(c.ok).toLocaleTimeString() : '', ...(c.log || [])].filter(Boolean).join(' · ');
 }
 $('slTok').onchange = () => { slSet({ token: $('slTok').value.trim() }); slStart(); };
@@ -504,7 +515,7 @@ $('slRootBtn').onclick = async () => { await projApi.pickRoot(); slDraw(); };
 $('slNow').onclick = () => slPoll();
 $('slTest').onclick = async () => { $('slState').textContent = '확인하는 중…';
   try { const c = slCfg(); if (!c.chan) throw new Error('채널 ID를 넣어 주세요 (C로 시작)'); const a = await slApi('auth.test', {}); await slApi('conversations.history', { channel: c.chan, limit: '1' });
-    const root = await projApi.root(); $('slState').textContent = `연결됐습니다: ${a.team} 워크스페이스의 봇 ${a.user}, 채널 읽기 됨.` + (root ? '' : ' 프로젝트 폴더를 골라 주세요.');
+    const root = window.projApi ? await projApi.root() : 'x'; $('slState').textContent = `연결됐습니다: ${a.team} 워크스페이스의 봇 ${a.user}, 채널 읽기 됨.` + (root ? '' : ' 프로젝트 폴더를 골라 주세요.');
   } catch (e) { $('slState').textContent = '연결하지 못했습니다: ' + e.message; } };
 setTimeout(slStart, 5000);
 
@@ -726,7 +737,7 @@ function onFrameLoad(id) {
 }
 
 /* ================= 버전 · 업데이트 알림 · 학습 폴더 (예전 프로그램 틀에는 없을 수 있다) ================= */
-const VER_LABEL = 'ver.1210.197'; // 배포할 때 publish-update.js 가 "ver.월일.번호"로 채운다
+const VER_LABEL = 'ver.1211.206'; // 배포할 때 publish-update.js 가 "ver.월일.번호"로 채운다
 const ver = $('ver');
 if (window.appUpdate) {
   appUpdate.info().then(i => { ver.textContent = VER_LABEL.endsWith('.' + i.n) ? VER_LABEL : 'ver.' + i.n; }).catch(() => {});
