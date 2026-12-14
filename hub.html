@@ -216,7 +216,9 @@ nav button[hidden]{display:none}
   <div class="bd">
     <label class="note" for="bugMemo">무슨 일이 있었나요? (비워도 됩니다)</label>
     <textarea id="bugMemo" rows="4" style="width:100%;border:1px solid var(--line);border-radius:8px;padding:8px;background:var(--bg);font:inherit;color:inherit" placeholder="예: 자막 타이밍에서 만들기를 눌렀더니 오류가 났어요"></textarea>
-    <p class="note">지금 열린 편집기 화면의 글자, 최근 오류 메시지, 넣은 파일 이름, 버전·PC·로그인한 사람을 팀 공유 폴더에 남깁니다. 파일 내용과 키·비밀번호는 보내지 않습니다.</p>
+    <p class="note">최근 오류 메시지, 넣은 파일 이름, 버전·PC·로그인한 사람을 팀 공유 폴더에 남깁니다. 프로젝트·영상 파일 자체와 키·비밀번호는 보내지 않습니다.</p>
+    <label class="note" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="bugScreen" checked> 지금 화면의 글자도 같이 보내기 <span style="color:var(--warn,#8a3a0a)">(대사·자막·대본 내용이 들어갈 수 있습니다)</span></label>
+    <details id="bugPrevBox"><summary class="note">보낼 화면 글자 보기·지우기</summary><textarea id="bugPrev" rows="8" style="width:100%;border:1px solid var(--line);border-radius:8px;padding:8px;background:var(--bg);font:12px/1.4 ui-monospace,Consolas,monospace;color:inherit"></textarea><p class="note">여기서 지운 부분은 보내지 않습니다.</p></details>
     <div class="row" style="justify-content:flex-end"><button class="btn pri" type="button" id="bugSend">보내기</button></div>
     <p class="note" id="bugState" role="status"></p>
   </div>
@@ -395,7 +397,7 @@ $('otTitle').onclick = () => { if (!omokInv) { $('omokToast').hidden = true; ope
 /* ================= 설정: GPT 연결 =================
    편집기들은 각자 GPT 칸을 숨기고 여기 값을 받아 쓴다(engine.js hubGpt). 옛 저장값(gpt-base, shorts-ai, cut-ai)도 같이 맞춰 둔다. */
 const GPT_DEF = { base: 'http://127.0.0.1:20128/v1', model: 'cx/gpt-6.2-astra-high' };
-const paidKey = k => /^sk-(proj|svcacct|admin)-/.test(k) || /^sk-[\w-]{40,}$/.test(k);
+const paidKey = k => /^sk-(proj|svcacct|admin|ant)-/.test(k) || /^sk-[\w-]{40,}$/.test(k) || /^AIza/.test(k); // 쓴 만큼 돈이 나가는 키(OpenAI·Anthropic·Google)는 팀에 올리지 않는다
 const gptSubs = [];
 const hubSettings = window.hubSettings = {
   gpt: () => ls.get('hub-gpt', null) || migrateGpt(),
@@ -685,10 +687,12 @@ $('resetBtn').onclick = () => {
   if (!confirm(`${name}에 넣은 파일과 진행한 내용을 모두 비우고 처음부터 할까요?\n(로그인과 다른 편집기는 그대로입니다. 저장하지 않은 결과는 사라집니다)`)) return;
   try { f.contentWindow.location.reload(); } catch { f.src = f.src; }
 };
-$('bugBtn').onclick = () => { $('bugMemo').value = ''; $('bugState').textContent = ''; $('bugSend').disabled = false; $('bugDlg').showModal(); };
+$('bugBtn').onclick = () => { $('bugMemo').value = ''; $('bugState').textContent = ''; $('bugSend').disabled = false; $('bugPrev').value = bugSnapshot('').screen || ''; $('bugPrevBox').hidden = !$('bugScreen').checked; $('bugDlg').showModal(); };
+$('bugScreen').onchange = () => { $('bugPrevBox').hidden = !$('bugScreen').checked; };
 $('bugSend').onclick = async () => {
   if (!window.learnApi) return $('bugState').textContent = '프로그램 안에서만 보낼 수 있습니다.';
   $('bugSend').disabled = true; const r = bugSnapshot($('bugMemo').value.trim());
+  r.screen = $('bugScreen').checked ? $('bugPrev').value.slice(0, 6000) : '(보내지 않음)'; if (!$('bugScreen').checked) r.errBoxes = (r.errBoxes || []).map(s => s.slice(0, 200)); // 화면 글자를 빼면 오류 칸 글자도 짧게만
   try { const c = await learnApi.config(); r.pc = c.me; const res = await learnApi.put({ tool: 'bugs', client: '공통', rec: 'b' + r.ts, items: [r] });
     $('bugState').textContent = (res && res.shared ? '팀 공유 폴더에 남겼습니다.' : '공유 폴더에 연결되지 않아 이 PC에만 남겼습니다.') + ' Claude에게 "오류 알렸어"라고 말해 주세요.';
   } catch (e) { $('bugState').textContent = '남기지 못했습니다: ' + e.message; $('bugSend').disabled = false; }
@@ -700,23 +704,31 @@ const today = () => { const d = new Date(), p = x => String(x).padStart(2, '0');
 const dayLabel = d => `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}` + (d.length > 8 ? ` ${d.slice(8, 10)}:${d.slice(10, 12)} 되돌리기 직전` : '');
 const hex = s => [...new TextEncoder().encode(s)].map(b => b.toString(16).padStart(2, '0')).join('');
 const latest = (items, kind, key) => { const m = new Map(); for (const x of items || []) if (x && x.kind === kind) { const k = key(x); if (k && (!m.has(k) || (x.at || x.ts || 0) >= (m.get(k).at || m.get(k).ts || 0))) m.set(k, x); } return m; };
-async function backupDays() { try { return [...new Set(((await learnApi.load({ tool: 'backup', client: '공통' })).items || []).filter(x => x && x.kind === 'day').map(x => x.day))].sort().reverse(); } catch { return []; } }
+async function backupDays() { return Object.keys(await backupInfo()).sort().reverse(); }
+async function backupInfo() { // 날짜 → { ok: true(완전) | false(일부 실패) | null(예전 기록), missing }
+  const out = {}; try { for (const x of (await learnApi.load({ tool: 'backup', client: '공통' })).items || []) { if (!x || x.kind !== 'day') continue; const o = out[x.day] || (out[x.day] = { ok: null, missing: [] }); if (x.complete === true) o.ok = true; else if (x.complete === false && o.ok !== true) { o.ok = false; o.missing = x.missing || []; } } } catch {}
+  return out;
+}
 async function runBackup(force, tag) { // tag: 되돌리기 직전 백업은 날짜+시각(12자리)으로 따로 둔다
   if (!window.learnApi) return 0; const day = tag || today();
-  if (!force && (await backupDays()).includes(day)) return 0; // 오늘 이미 누가 했음
-  const idx = latest((await learnApi.load({ tool: 'fxclient', client: '공통' })).items, 'index', x => x.name); let n = 0;
+  if (!force) { const i = (await backupInfo())[day]; if (i && i.ok !== false) return { n: 0, skipped: true }; } // 오늘 이미 누가 했음 (일부 실패한 백업이면 다시 한다)
+  const idx = latest((await learnApi.load({ tool: 'fxclient', client: '공통' })).items, 'index', x => x.name); let n = 0; const missing = []; let local = 0;
+  const put = async o => { const r = await learnApi.put(o); if (!r || !r.shared) local++; }; // shared: 팀 공유 폴더(나스)에도 썼는지
   for (const [name, x] of idx) { if (x.deleted) continue;
-    const c = latest((await learnApi.load({ tool: 'fxclient', client: name })).items, 'client', () => 'c').get('c'); if (!c || !c.data) continue;
-    await learnApi.put({ tool: 'backup', client: day + '_' + name, rec: 'c' + hex(name), items: [{ kind: 'client', name, data: c.data }] }); n++; }
+    const c = latest((await learnApi.load({ tool: 'fxclient', client: name })).items, 'client', () => 'c').get('c'); if (!c || !c.data) { missing.push(name); continue; }
+    await put({ tool: 'backup', client: day + '_' + name, rec: 'c' + hex(name), items: [{ kind: 'client', name, data: c.data }] }); n++; }
   const pick = async (tool, kind) => ((await learnApi.load({ tool, client: '공통' })).items || []).filter(x => x && x.kind === kind);
-  await learnApi.put({ tool: 'backup', client: day, rec: 'misc', items: [{ kind: 'misc', users: await pick('users', 'user'), appcfg: await pick('appcfg', 'kakao'), aiconf: await pick('aiconf', 'gpt'), clients: [...idx.keys()].filter(k => !idx.get(k).deleted) }] });
-  await learnApi.put({ tool: 'backup', client: '공통', rec: 'd' + hex(day), items: [{ kind: 'day', day, clients: n, by: auth.me ? auth.me.name : '' }] });
-  return n;
+  // GPT 연결 키·카카오 앱 키는 백업에 넣지 않는다(되돌리기에서 쓰지도 않음) — 주소·모델 등만
+  await put({ tool: 'backup', client: day, rec: 'misc', items: [{ kind: 'misc', users: await pick('users', 'user'), appcfg: (await pick('appcfg', 'kakao')).map(x => Object.assign({}, x, { key: '' })), aiconf: (await pick('aiconf', 'gpt')).map(x => Object.assign({}, x, { key: '' })), clients: [...idx.keys()].filter(k => !idx.get(k).deleted) }] });
+  const complete = !missing.length && !local;
+  await put({ tool: 'backup', client: '공통', rec: 'd' + hex(day), items: [{ kind: 'day', day, clients: n, expect: n + missing.length, missing, complete, nasFail: local > 0, by: auth.me ? auth.me.name : '' }] });
+  return { n, missing, complete, nasFail: local > 0 };
 }
-async function drawBackups() { if ($('sBackup').hidden || !window.learnApi) return; const days = await backupDays(); $('bkDay').innerHTML = days.length ? days.map(d => `<option value="${d}">${dayLabel(d)}</option>`).join('') : '<option value="">아직 백업 없음</option>'; }
-$('bkNow').onclick = async () => { $('bkState').textContent = '백업하는 중…'; try { const n = await runBackup(true); $('bkState').textContent = `오늘 날짜로 백업했습니다 (업체 ${n}곳 + 사람 목록·연결 설정).`; drawBackups(); } catch (e) { $('bkState').textContent = '백업하지 못했습니다: ' + e.message; } };
+async function drawBackups() { if ($('sBackup').hidden || !window.learnApi) return; const info = await backupInfo(), days = Object.keys(info).sort().reverse(); $('bkDay').innerHTML = days.length ? days.map(d => `<option value="${d}">${dayLabel(d)}${info[d].ok === false ? ' ⚠ 일부 실패' : ''}</option>`).join('') : '<option value="">아직 백업 없음</option>'; }
+$('bkNow').onclick = async () => { $('bkState').textContent = '백업하는 중…'; try { const r = await runBackup(true); $('bkState').textContent = r.complete ? `오늘 날짜로 백업했습니다 (업체 ${r.n}곳 + 사람 목록·연결 설정).` : `⚠ 백업이 완전하지 않습니다: 업체 ${r.n}곳만 담았습니다.${r.missing.length ? ` 설정을 읽지 못한 업체: ${r.missing.join(', ')}.` : ''}${r.nasFail ? ' 팀 공유 폴더(나스)에 쓰지 못해 이 PC에만 남았습니다. 나스 연결을 확인하고 다시 눌러 주세요.' : ''}`; drawBackups(); } catch (e) { $('bkState').textContent = '백업하지 못했습니다: ' + e.message; } };
 $('bkRestore').onclick = async () => {
   const day = $('bkDay').value; if (!day) return;
+  { const i = (await backupInfo())[day]; if (i && i.ok === false && !confirm(`이 백업은 일부가 빠져 있습니다${i.missing.length ? ` (빠진 업체: ${i.missing.join(', ')})` : ''}. 그래도 이 백업으로 되돌릴까요? 빠진 업체는 지금 상태 그대로 둡니다.`)) return; }
   if (!confirm(`${dayLabel(day)} 백업으로 업체 설정과 사람 목록을 되돌릴까요?\n그 뒤에 바꾼 업체 설정·비밀번호는 백업 때 것으로 돌아갑니다. 되돌리기 전에 지금 상태도 백업해 둡니다.`)) return;
   $('bkState').textContent = '되돌리는 중…';
   try {
@@ -740,7 +752,7 @@ function onFrameLoad(id) {
 }
 
 /* ================= 버전 · 업데이트 알림 · 학습 폴더 (예전 프로그램 틀에는 없을 수 있다) ================= */
-const VER_LABEL = 'ver.1214.208'; // 배포할 때 publish-update.js 가 "ver.월일.번호"로 채운다
+const VER_LABEL = 'ver.1214.212'; // 배포할 때 publish-update.js 가 "ver.월일.번호"로 채운다
 const ver = $('ver');
 if (window.appUpdate) {
   appUpdate.info().then(i => { ver.textContent = VER_LABEL.endsWith('.' + i.n) ? VER_LABEL : 'ver.' + i.n; }).catch(() => {});

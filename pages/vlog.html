@@ -2515,7 +2515,7 @@ function extras(segs) {
 $('btnBuild').onclick = async () => {
   show('err3', ''); $('btnBuild').disabled = true; $('buildState').textContent = '만드는 중…'; await tick();
   try {
-    const P = await E.Proj.fromBytes(st.bytes, st.name), seq = P.seqs().find(s => s.name === st.seq.name), keep = keepRanges();
+    const P = await E.Proj.fromBytes(st.bytes, st.name), seq = P.sameSeq(st.seq), keep = keepRanges(); // 같은 이름 시퀀스가 있어도 고른 그 시퀀스만
     if (!keep.length) throw new Error('남길 구간이 없습니다.');
     const r = E.buildCut(P, seq, keep); let name = $('outName').value.trim(); if (!/\.prproj$/i.test(name)) name += '.prproj';
     if (name === st.name) throw new Error('원본과 같은 이름으로는 저장하지 않습니다.');
