@@ -1511,7 +1511,7 @@ function buildHighlight(P, an, plan, opt) {
 /* ================= GPT 연결 (편집기 공통) =================
    OpenAI 호환 주소로 보낸다. 기본은 이 PC의 OmniRoute(ChatGPT 구독, 추가 요금 없음). 예전에 sk- API 키를 쓰던 PC는 OpenAI 주소를 그대로 쓴다.
    키를 기억하게 하면 연결 설정을 팀 공유 학습 폴더(aiconf)에 남기고, 키가 없는 PC는 그것을 받아 쓴다(OmniRoute PC의 127.0.0.1 은 그 PC 이름으로 바꾼다). */
-const GPT_DEFAULT = { base: 'http://127.0.0.1:20128/v1', model: 'cx/gpt-6.2-astra-high', openai: 'https://api.openai.com/v1' };
+const GPT_DEFAULT = { base: 'http://127.0.0.1:20128/v1', model: 'cx/gpt-6.3-astra-high', openai: 'https://api.openai.com/v1' };
 function gptUrl(doc) { const e = (doc || document).getElementById('gptBase'); return ((e && e.value.trim()) || GPT_DEFAULT.base).replace(/\/+$/, '') + '/'; }
 /* 편집 도구 모음(허브) 안에서는 GPT 주소·키·모델 칸을 숨기고 허브 설정 값을 칸에 채워 둔다(편집기는 지금처럼 칸에서 읽는다).
    허브가 없으면(따로 연 html) false → 예전처럼 편집기 안에서 넣는다 */
@@ -1555,7 +1555,8 @@ function gptSetup(doc) {
       const me = (await LA.config()).me; if ($('gptKey').value.trim()) { if (/\/\/(127\.0\.0\.1|localhost)[:/]/.test($('gptBase').value)) share(); return; }
       const g = ((await LA.load({ tool: 'aiconf', client: '공통' })).items || []).filter(x => x && x.kind === 'gpt' && x.key && x.base).sort((a, b) => b.at - a.at)[0]; if (!g) return;
       let base = g.base; if (g.who && g.who !== me && /\/\/(127\.0\.0\.1|localhost)[:/]/.test(base)) base = base.replace(/\/\/(127\.0\.0\.1|localhost)/, '//' + String(g.who).replace(/_[^_]*$/, ''));
-      loading = true; $('gptBase').value = base; ls.set('gpt-base', base); addOpt(g.model); if (sel && g.model) sel.value = g.model;
+      const model = g.model === 'cx/gpt-6.2-astra-high' ? GPT_DEFAULT.model : g.model; // 12/14 기본 모델 6.3으로 올림
+      loading = true; $('gptBase').value = base; ls.set('gpt-base', base); addOpt(model); if (sel && model) sel.value = model;
       $('gptKey').value = g.key; $('gptKeep').checked = true; for (const id of ['gptKey', 'gptModel']) if ($(id)) $(id).dispatchEvent(new Event('change')); loading = false;
       if (note) note.textContent = g.who && g.who !== me ? `팀 공유 설정을 받아 왔습니다: ${String(g.who).replace(/_[^_]*$/, '')} PC의 OmniRoute를 씁니다. 그 PC가 켜져 있고 OmniRoute가 다른 PC 접속을 허용해야 합니다. 안 되면 복사·붙여넣기 방식을 쓰세요.` : '이 PC에 기억해 둔 연결 설정을 다시 불러왔습니다.';
     } catch { loading = false; }

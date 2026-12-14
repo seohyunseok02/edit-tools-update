@@ -396,11 +396,12 @@ $('otTitle').onclick = () => { if (!omokInv) { $('omokToast').hidden = true; ope
 
 /* ================= 설정: GPT 연결 =================
    편집기들은 각자 GPT 칸을 숨기고 여기 값을 받아 쓴다(engine.js hubGpt). 옛 저장값(gpt-base, shorts-ai, cut-ai)도 같이 맞춰 둔다. */
-const GPT_DEF = { base: 'http://127.0.0.1:20128/v1', model: 'cx/gpt-6.2-astra-high' };
+const GPT_DEF = { base: 'http://127.0.0.1:20128/v1', model: 'cx/gpt-6.3-astra-high' };
+const gptModelUp = m => m === 'cx/gpt-6.2-astra-high' ? GPT_DEF.model : m; // 12/14 기본 모델을 6.3으로 올림: 예전 기본값을 그대로 쓰던 PC·팀 공유 설정도 6.3으로
 const paidKey = k => /^sk-(proj|svcacct|admin|ant)-/.test(k) || /^sk-[\w-]{40,}$/.test(k) || /^AIza/.test(k); // 쓴 만큼 돈이 나가는 키(OpenAI·Anthropic·Google)는 팀에 올리지 않는다
 const gptSubs = [];
 const hubSettings = window.hubSettings = {
-  gpt: () => ls.get('hub-gpt', null) || migrateGpt(),
+  gpt: () => { const g = ls.get('hub-gpt', null) || migrateGpt(); if (g.model !== gptModelUp(g.model)) { g.model = gptModelUp(g.model); ls.set('hub-gpt', g); } return g; },
   onGpt(fn) { gptSubs.push(fn); try { fn(this.gpt()); } catch {} },
   open: () => openSettings(),
   client: () => ls.get('work-client', ''),
@@ -428,7 +429,7 @@ async function loadSharedGpt() { // 키가 없는 PC: 팀 공유 설정을 받�
     if (g.key) { if (/\/\/(127\.0\.0\.1|localhost)[:/]/.test(g.base)) shareGpt(g); return; } // 이 PC가 OmniRoute PC면 다시 알린다
     const x = ((await learnApi.load({ tool: 'aiconf', client: '공통' })).items || []).filter(i => i && i.kind === 'gpt' && i.key && i.base).sort((a, b) => b.at - a.at)[0]; if (!x) return;
     let base = x.base; if (x.who && x.who !== me) base = base.replace(/\/\/(127\.0\.0\.1|localhost)/, '//' + String(x.who).replace(/_[^_]*$/, ''));
-    saveGpt({ base, key: x.key, model: x.model || GPT_DEF.model, keep: true }, true);
+    saveGpt({ base, key: x.key, model: gptModelUp(x.model) || GPT_DEF.model, keep: true }, true);
   } catch {}
 }
 function openSettings() {
@@ -752,7 +753,7 @@ function onFrameLoad(id) {
 }
 
 /* ================= 버전 · 업데이트 알림 · 학습 폴더 (예전 프로그램 틀에는 없을 수 있다) ================= */
-const VER_LABEL = 'ver.1214.215'; // 배포할 때 publish-update.js 가 "ver.월일.번호"로 채운다
+const VER_LABEL = 'ver.1214.217'; // 배포할 때 publish-update.js 가 "ver.월일.번호"로 채운다
 const ver = $('ver');
 if (window.appUpdate) {
   appUpdate.info().then(i => { ver.textContent = VER_LABEL.endsWith('.' + i.n) ? VER_LABEL : 'ver.' + i.n; }).catch(() => {});
