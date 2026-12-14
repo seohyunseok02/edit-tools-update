@@ -63,7 +63,8 @@ textarea{width:100%;min-height:56px;font:13px/1.5 var(--font)}
 .clip img{width:128px;height:72px;object-fit:cover;border-radius:4px;background:#000}
 .clip .t{font:12px var(--mono);color:var(--mute)}
 .clip .k{font-size:11px;font-weight:600;border-radius:999px;padding:1px 8px;border:1px solid currentColor}
-.clip .k.talk{color:var(--talk)}.clip .k.broll{color:var(--broll)}
+.clip .k.talk{color:var(--talk)}.clip .k.broll{color:var(--broll)}.clip .k.interview{color:#8a5cd6}
+.clip .k[role=button]{cursor:pointer}
 .clip .why{font-size:13px;color:var(--mute)}
 .clip .say{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #log{font:12px/1.6 var(--mono);color:var(--mute);white-space:pre-wrap;margin:0}
@@ -91,6 +92,9 @@ textarea{width:100%;min-height:56px;font:13px/1.5 var(--font)}
       <div class="row"><label for="bLen">장면 클립</label><input type="number" id="bLen" value="3" min="1" max="10" step="0.5" style="max-width:90px;flex:none"> 초 안팎 <label class="note"><input type="checkbox" id="bVary" checked> 장면마다 길이 알아서 (움직임·내용에 따라 짧게 1.2초 ~ 길게 5초)</label></div>
       <div class="row"><label for="memo">메모</label><input type="text" id="memo" placeholder="예) 원장님 하루, 밝고 경쾌하게, 시술 장면은 짧게"></div>
       <div class="row"><label for="aiMode">AI</label><select id="aiMode"><option value="gpt">GPT 자동 연결 (말 판단 + 장면 사진 보기)</option><option value="none">AI 없이 규칙과 화면 분석만</option></select></div>
+      <div class="row"><label for="editMode">편집 방식</label><select id="editMode"><option value="new">새 방식 — 일상·인터뷰·장면을 나눠 대화와 표정을 살림</option><option value="old">기존 방식</option></select></div>
+      <label class="note"><input type="checkbox" id="sendPics" checked> 장면 사진을 GPT로 보내기 <span>(끄면 사진은 이 PC 안에서만 분석합니다. 환자 얼굴이 나오는 영상이면 끄세요)</span></label>
+      <div class="row"><label>템포</label><span class="note" id="tempoNote" style="flex:1">이 업체 완성본으로 잰 템포가 없습니다.</span><button type="button" id="btnTempo">완성본에서 템포 재기</button><input type="file" id="fileTempo" accept=".prproj" multiple hidden></div>
     </div>
     <div id="gptBox" class="kv">
       <h3 style="margin:0;font-size:14px">GPT 연결</h3>
@@ -2254,7 +2258,7 @@ const tick = () => new Promise(r => setTimeout(r, 20));
 const store = { get(k) { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
 const fileUrl = p => p ? new URL('file:///' + p.split(String.fromCharCode(92)).join('/')).href : '';
 const learnApi = () => { try { return window.parent !== window && window.parent.learnApi || null; } catch { return null; } };
-const st = { P: null, bytes: null, name: '', seqs: [], seq: null, voice: null, clips: [], units: [], built: null };
+const st = { P: null, bytes: null, name: '', seqs: [], seq: null, voice: null, clips: [], units: [], built: null, pins: {} };
 
 /* ---------- 1. 넣기 ---------- */
 function hookDrop(id, fileId, fn) {
@@ -2269,14 +2273,25 @@ hookDrop('dropP', 'fileP', async file => {
     const bytes = new Uint8Array(await file.arrayBuffer()), P = await E.Proj.fromBytes(bytes, file.name);
     const seqs = P.seqs().map(s => ({ s, n: s.vtracks.reduce((a, t) => a + P.items(t).filter(n => P.info(n).kind === 'video').length, 0) })).filter(x => x.n > 0).sort((a, b) => b.n - a.n);
     if (!seqs.length) throw new Error('영상 클립이 올라간 시퀀스가 없습니다. 클립을 촬영 순서대로 시퀀스에 올리고 저장해 주세요.');
-    Object.assign(st, { P, bytes, name: file.name, seqs: seqs.map(x => x.s), clips: [], units: [], built: null });
+    Object.assign(st, { P, bytes, name: file.name, seqs: seqs.map(x => x.s), clips: [], units: [], built: null, pins: {} });
     const sel = $('seqSel'); sel.textContent = ''; seqs.forEach((x, i) => sel.append(el('option', { value: i, text: `${x.s.name} (영상 클립 ${x.n}개)` })));
     $('nameP').textContent = file.name; $('dropP').classList.add('ok'); $('outName').value = file.name.replace(/\.prproj$/i, '').replace(/_?가안.*$/, '') + '_브이로그_컷편집_자동.prproj';
-    pickSeq(0);
+    pickSeq(0); loadTempo();
   } catch (er) { st.P = null; $('nameP').textContent = '다시 넣어 주세요'; $('dropP').classList.remove('ok'); show('err1', er.message); }
   refresh();
 });
 $('seqSel').onchange = () => { pickSeq(+$('seqSel').value); refresh(); };
+/* 새 방식(기본) / 기존 방식. 기존 방식은 예전 동작 그대로 */
+const NEW = () => $('editMode').value !== 'old';
+/* 클립 종류. 새 방식: 인터뷰 = 한자리에서 길게 빽빽하게 말함(25초 이상, 초당 1.2낱말 이상) · 일상 대화 = 말이 있는 클립(낱말 2개 이상, 짧은 질문·감탄도) · 장면 = 말이 거의 없음.
+   기존 방식: 낱말 5개 이상·초당 0.3 이상이면 말, 아니면 장면 */
+function clipKind(n, d) {
+  if (!NEW()) return n >= 5 && n / Math.max(1, d) >= 0.3 ? 'talk' : 'broll';
+  if (d >= 25 && n / d >= 1.2) return 'interview';
+  if (n >= 5 && n / Math.max(1, d) >= 0.3 || n >= 2 && d <= 12) return 'talk';
+  return 'broll'; // 긴 장면 클립 안의 짧은 말(hasTalk)은 장면으로 두고, 그 말이 든 순간을 따로 살린다
+}
+const KIND = { talk: '일상', interview: '인터뷰', broll: '장면' };
 /* 클립 목록: 영상 클립이 가장 많은 트랙(보통 V1)의 클립을 시간 순서로. 받아쓰기는 단어가 가장 많은 오디오 트랙 */
 function pickSeq(i) {
   const P = st.P, seq = st.seqs[i]; st.seq = seq;
@@ -2286,10 +2301,10 @@ function pickSeq(i) {
   st.clips = vt.slice().sort((a, b) => a.start - b.start).map((c, k) => {
     const d = (c.end - c.start) / T, w = words.filter(x => x.t >= c.start && x.t < c.end), clip = P.clipEl(c.node).clip, outN = clip && clip.getElementsByTagName('OutPoint')[0];
     let rate = outN && c.end > c.start ? (+outN.textContent - c.inPoint) / (c.end - c.start) : 1; if (!(rate > 0.05 && rate < 20)) rate = 1;
-    return { k, id: c.id, start: c.start, end: c.end, inPoint: c.inPoint, rate, media: c.media, name: E.baseName(c.media) || c.name, dur: d, words: w.length, text: w.map(x => x.w).join(' '), kind: w.length >= 5 && w.length / Math.max(1, d) >= 0.3 ? 'talk' : 'broll', on: true, why: '' };
+    return { k, id: c.id, start: c.start, end: c.end, inPoint: c.inPoint, rate, media: c.media, name: E.baseName(c.media) || c.name, dur: d, words: w.length, text: w.map(x => x.w).join(' '), kind: clipKind(w.length, d), hasTalk: NEW() && w.length >= 2, on: true, why: '' };
   });
-  const nt = st.clips.filter(c => c.kind === 'talk').length;
-  $('info').textContent = `클립 ${st.clips.length}개 (말 클립 ${nt} · 장면 클립 ${st.clips.length - nt}) · 전체 ${tc(st.clips.reduce((a, c) => a + c.dur, 0))}` + (st.voice ? ` · 받아쓰기 단어 ${st.voice.words.length}개` : ' · 받아쓰기 없음(말 클립 판단이 안 됩니다. 프리미어 텍스트 패널에서 받아쓰기를 해 주세요)');
+  const nt = st.clips.filter(c => c.kind === 'talk').length, ni = st.clips.filter(c => c.kind === 'interview').length;
+  $('info').textContent = `클립 ${st.clips.length}개 (${NEW() ? `일상 대화 ${nt} · 인터뷰 ${ni}` : `말 클립 ${nt}`} · 장면 클립 ${st.clips.length - nt - ni}) · 전체 ${tc(st.clips.reduce((a, c) => a + c.dur, 0))}` + (st.voice ? ` · 받아쓰기 단어 ${st.voice.words.length}개` : ' · 받아쓰기 없음(말 클립 판단이 안 됩니다. 프리미어 텍스트 패널에서 받아쓰기를 해 주세요)');
   renderClips();
 }
 
@@ -2325,37 +2340,86 @@ async function scanClip(r, c) {
   return out;
 }
 // 길이 L초 창 가운데 점수가 가장 높은 곳: 선명(+) · 흔들림(−) · 어두움(−). 처음·끝 0.3초는 카메라 켜고 끄는 흔들림이라 피한다
-function bestWindow(c, fr, L, ref) {
+// must(원본 초): 이 순간을 꼭 담는 창만 고른다(GPT가 본 순간에서 벗어나지 않게). 그런 창이 없으면 제한 없이 고른다
+function bestWindow(c, fr, L, ref, must) {
   const a = c.inPoint / T, b = a + c.dur * c.rate; if (!fr.length) return null;
   const len = Math.min(L, Math.max(0.6, b - a - 0.6)); let best = null;
   for (const f0 of fr) {
     const s0 = Math.max(a + 0.3, Math.min(f0.s, b - 0.3 - len)), inW = fr.filter(f => f.s >= s0 - 0.01 && f.s <= s0 + len + 0.01); if (!inW.length) continue;
+    if (must != null && (must < s0 - 0.05 || must > s0 + len + 0.05)) continue;
     const m = k => inW.reduce((x, f) => x + f[k], 0) / inW.length, sharp = m('sharp') / ref.sharp, shake = m('diff') / ref.diff, br = m('bright');
     const score = sharp - 0.6 * Math.max(0, shake - 1) - (br < 45 ? (45 - br) / 30 : 0) - (br > 235 ? 0.5 : 0);
     if (!best || score > best.score) best = { s0, s1: s0 + len, score, sharp, shake, br };
   }
-  return best;
+  return best || (must != null ? bestWindow(c, fr, L, ref) : null);
 }
+const clipOf = u => st.clips.find(c => u.t0 >= c.start && u.t0 < c.end) || null;
 
 // 장면 길이를 장면마다 다르게: 움직이는 장면(카메라 이동·동작)은 길게, 멈춘 장면은 짧게, 바로 앞 장면과 거의 같은 길이는 피한다. sec: GPT가 정한 길이(있으면 그것을 쓴다)
 // 재미 장면: 클립 안 말의 처음 0.5초 앞 ~ 끝 0.8초 뒤(웃음이 이어지도록)를 원본 파일 시각으로, 최대 8초. 말이 없으면 고른 창을 넓힌다
 function speechWin(c) {
   const a0 = c.inPoint / T, b0 = a0 + c.dur * c.rate, src = t => a0 + (t - c.start) / T * c.rate;
   const ws = st.voice ? st.voice.words.filter(w => w.t >= c.start && w.e <= c.end) : [];
+  if (NEW() && ws.length) {
+    // 새 방식: 클립 안의 말을 묶음(1.5초 넘게 쉬면 다른 묶음)으로 나누고, 고른 화면에 가장 가까운 묶음을 통째로. 말 끝 뒤 1.2초(웃음·표정), 최대 15초
+    const grp = [[ws[0]]]; for (let k = 1; k < ws.length; k++) { if ((ws[k].t - ws[k - 1].e) / T > 1.5) grp.push([]); grp[grp.length - 1].push(ws[k]); }
+    const mid = c.win ? (c.win.s0 + c.win.s1) / 2 : a0, dist = g => { const s = src(g[0].t), e = src(g[g.length - 1].e); return mid < s ? s - mid : mid > e ? mid - e : 0; };
+    const g = grp.slice().sort((x, y) => dist(x) - dist(y) || y.length - x.length)[0];
+    let s0 = src(g[0].t) - 0.5 * c.rate, s1 = src(g[g.length - 1].e) + 1.2 * c.rate;
+    if (s1 - s0 < 2 * c.rate) s1 = s0 + 2 * c.rate; s0 = Math.max(a0, s0); s1 = Math.min(b0, s1, s0 + 15 * c.rate);
+    return s1 - s0 > 0.5 ? Object.assign({}, c.win, { s0, s1 }) : null;
+  }
   let s0 = ws.length ? src(ws[0].t) - 0.5 : c.win.s0, s1 = ws.length ? src(ws[ws.length - 1].e) + 0.8 : c.win.s1 + 2;
   if (s1 - s0 < 2) s1 = s0 + 2; s0 = Math.max(a0, s0); s1 = Math.min(b0, s1, s0 + 8);
   return s1 - s0 > 0.5 ? Object.assign({}, c.win, { s0, s1 }) : null;
 }
+// 새 방식: 길이(len)는 최종 타임라인 초 — 속도를 바꾼 클립은 원본에서 len × 배율만큼 고른다. 업체 완성본으로 잰 템포가 있으면 그 범위 안에서
 function varyLen(br, L, ref) {
-  let prev = 0, flip = 1;
+  let prev = 0, flip = 1; const nw = NEW(), lo = nw && st.tempo ? st.tempo.lo : 1.2, hi = nw && st.tempo ? st.tempo.hi : 5;
   for (const c of br) {
     if (!c.on || !c.win) continue;
-    const room = c.dur * c.rate - 0.6; if (room < 1.3) { prev = c.win.s1 - c.win.s0; continue; }
+    const k = nw ? c.rate : 1, room = (c.dur * c.rate - 0.6) / k; if (room < 1.3) { prev = (c.win.s1 - c.win.s0) / k; continue; }
     let len = c.sec || L * (0.7 + 0.6 * Math.min(1, Math.max(0, (c.win.shake - 0.6) / 1.4)));
     if (!c.sec && Math.abs(len - prev) < 0.3) { len += 0.5 * flip; flip = -flip; }
-    len = Math.round(Math.min(5, room, Math.max(1.2, len)) * 10) / 10;
-    const w = bestWindow(c, c.frames || [], len, ref); if (w) c.win = w; prev = c.win.s1 - c.win.s0;
+    len = Math.round(Math.min(hi, room, Math.max(lo, len)) * 10) / 10;
+    const must = nw && c.seen ? (c.seen.s0 + c.seen.s1) / 2 : undefined;
+    const w = bestWindow(c, c.frames || [], len * k, ref, must); if (w) c.win = w; prev = (c.win.s1 - c.win.s0) / k;
   }
+}
+/* 긴 장면 클립(15초 이상)에서 떨어진 다른 좋은 순간이 있으면 두 번째 구간으로(같은 클립 안 다른 사건) */
+function secondWins(br, ref) {
+  for (const c of br) {
+    if (!c.on || !c.win || c.fun || c.dur < 15) continue;
+    const len = c.win.s1 - c.win.s0, far = (c.frames || []).filter(f => f.s > c.win.s1 + 2 || f.s + len < c.win.s0 - 2), w = bestWindow(c, far, len, ref);
+    if (w && w.score >= c.win.score - 0.1 && (w.s1 <= c.win.s0 - 2 || w.s0 >= c.win.s1 + 2)) c.win2 = w;
+  }
+}
+/* 비슷한 화면 찾기: 고른 구간 가운데 사진을 16×9 흑백으로 줄인 지문 */
+function sigOf(img) {
+  const out = new Float32Array(16 * 9);
+  for (let y = 0; y < 9; y++) for (let x = 0; x < 16; x++) { let s = 0, n = 0; for (let yy = y * 6; yy < y * 6 + 6; yy++) for (let xx = x * 6; xx < x * 6 + 6; xx++) { const i = (yy * SW + xx) * 4; s += 0.299 * img[i] + 0.587 * img[i + 1] + 0.114 * img[i + 2]; n++; } out[y * 16 + x] = s / n; }
+  return out;
+}
+const sigDiff = (a, b) => { let d = 0; for (let i = 0; i < a.length; i++) d += Math.abs(a[i] - b[i]); return d / a.length; };
+/* 영상 전체 중복: 앞에 남긴 장면 5개 안에 거의 같은 화면이 있으면 뒤의 것을 뺀다(12개 묶음을 넘어서 비교). 재미 장면·말이 든 장면은 두기 */
+function dedupe(br) {
+  let n = 0; const kept = [];
+  for (const c of br) {
+    if (!c.on || !c.win || !c.sig) continue;
+    const twin = !c.fun && !c.hasTalk && kept.slice(-5).find(p => sigDiff(p.sig, c.sig) < 9);
+    if (twin) { c.on = false; c.why = `앞 장면(${twin.name})과 거의 같은 화면`; n++; } else kept.push(c);
+  }
+  return n;
+}
+/* 목표 길이보다 10% 넘게 길면: 두 번째 구간 → 점수가 낮은 장면(재미·말 없는 것) 순으로 뺀다. 말은 GPT가 이미 줄였다 */
+function fitTarget(br) {
+  const tgt = (+$('target').value || 10) * 60 * 1.1, total = () => keepRanges().reduce((a, r) => a + r.t1 - r.t0, 0) / T; let n = 0;
+  const talk = keepRanges().filter(r => r.kind !== 'broll').reduce((a, r) => a + r.t1 - r.t0, 0) / T; st.overTalk = talk > tgt ? talk : 0;
+  if (st.overTalk) return 0; // 말이 이미 목표보다 길다: 장면을 빼도 못 맞춘다(AI 없이 돌렸거나 말이 많은 영상)
+  const maxOff = Math.floor(br.filter(c => c.on && c.win).length * 0.4);
+  for (const c of br) { if (total() <= tgt) return n; if (c.win2) { delete c.win2; } }
+  for (const c of br.filter(c => c.on && c.win && !c.fun && !c.hasTalk).sort((a, b) => a.win.score - b.win.score)) { if (total() <= tgt || n >= maxOff) break; c.on = false; c.why = '목표 길이에 맞추려고 뺌'; n++; }
+  return n;
 }
 const PLAN0 =$('namePlan').textContent;
 $('hasPlan').onchange = () => { $('dropPlan').hidden = !$('hasPlan').checked; if (!$('hasPlan').checked) { st.plan = ''; st.planName = ''; $('namePlan').textContent = PLAN0; $('dropPlan').classList.remove('ok');  } };
@@ -2398,11 +2462,13 @@ function talkPrompt(units, budgetSec, nowSec, memo) {
 - 환자 이름·연락처·병명처럼 환자를 알아볼 수 있는 말: drop 하고 why 를 "개인정보 확인: …"으로 써라.
 목표: 말 부분 전체 약 ${Math.round(budgetSec / 60)}분 안팎(지금 규칙 정리 뒤 약 ${(nowSec / 60).toFixed(1)}분). 목표를 조금 넘어도 재미있는 부분을 지키는 쪽이 낫다.
 목표보다 많이 길면 이 순서로 빼라: ① 같은 설명을 다시 한 것 ② 긴 설명 안의 되풀이 ③ 재미도 정보도 없는 대화 덩어리. 웃음·리액션·사람 냄새 나는 대화는 마지막까지 남겨라.
-${memo ? '편집 메모: ' + memo + '\n' : ''}${planBlock('talk')}[규칙] 칸이 drop 인 것은 프로그램이 이미 뺀 것이다. 틀렸으면 keep 에 넣어라.
+${NEW() ? `[종류] 칸: 일상 = 움직이며 찍은 대화(위 브이로그 기준으로 넉넉히 살린다), 인터뷰 = 한자리에 앉아 PD 질문에 답하거나 원장님이 하고 싶은 말을 하는 부분(인터뷰 컷편집처럼 다듬는다: 다시 말한 것은 잘된 쪽 하나만, 답을 알아듣는 데 필요 없는 PD 질문은 빼고, 군말·말 흐림은 빼되 답의 핵심 문장은 끝까지), 장면 = 장면 클립 안에서 잠깐 들린 말(재미있거나 상황을 알려 주면 남긴다).
+영상은 보통 이동하며 찍은 일상 → 한자리 인터뷰 → 마무리(퇴근·업무 마침) 순서다. 마지막 마무리 말과 인사는 남겨라.
+` : ''}${memo ? '편집 메모: ' + memo + '\n' : ''}${planBlock('talk')}[규칙] 칸이 drop 인 것은 프로그램이 이미 뺀 것이다. 틀렸으면 keep 에 넣어라.
 그리고 남길 말을 기준으로 유튜브 챕터 4~8개(chapters: 그 챕터가 시작되는 발화 번호와 12자 안팎 제목, 첫 챕터는 남기는 첫 발화)와, 따로 떼어도 앞뒤 설명 없이 말이 되고 첫마디가 강한 쇼츠 후보 1~3곳(shorts: 발화 번호 범위, 15~60초)을 골라라.
 아래 모양의 JSON만 답하라. {"drop":[{"i":3,"why":"…"},{"i":[10,12],"why":"…"}],"keep":[{"i":5,"why":"…"}],"chapters":[{"i":0,"title":"…"}],"shorts":[{"i":[20,26],"why":"…"}]}
-[발화] 번호 | 시작초-끝초 | 규칙 | 말
-${units.map(u => `${u.i} | ${E.sec(u.t0)}-${E.sec(u.t1)} | ${u.d === 'drop' ? 'drop' : '-'} | ${u.text}`).join('\n')}`;
+[발화] 번호 | 시작초-끝초 | ${NEW() ? '종류 | ' : ''}규칙 | 말
+${units.map(u => `${u.i} | ${E.sec(u.t0)}-${E.sec(u.t1)} | ${NEW() ? (KIND[u.ck] || '일상') + ' | ' : ''}${u.d === 'drop' ? 'drop' : '-'} | ${u.text}`).join('\n')}`;
 }
 
 /* ---------- 2. 분석하기 ---------- */
@@ -2411,10 +2477,21 @@ $('btnAnalyze').onclick = async () => {
   show('err2', ''); $('btnAnalyze').disabled = true; const L = +$('bLen').value || 3, useAi = $('aiMode').value === 'gpt';
   try {
     // ① 말 클립: 컷편집 규칙(군말·말더듬·NG·긴 공백)
-    st.chapters = []; st.shorts = []; for (const c of st.clips) delete c.sec;
+    st.chapters = []; st.shorts = []; // 다시 분석할 때 예전 판단·사진은 지운다(켜고 끈 것과 종류를 직접 바꾼 것은 둔다)
+    for (const c of st.clips) { for (const k of ['sec', 'win', 'win2', 'seen', 'thumb', 'fun', 'desc', 'err', 'sig', 'frames']) delete c[k]; if (c.kind === 'broll') { c.on = true; c.why = ''; } }
     st.units = st.voice ? E.cutRules(E.cutUnits(st.voice.words)) : [];
-    const brollRanges = st.clips.filter(c => c.kind === 'broll').map(c => [c.start, c.end]);
-    for (const u of st.units) if (brollRanges.some(([a, b]) => u.t0 >= a && u.t1 <= b)) Object.assign(u, { d: 'drop', why: '장면 클립 안의 소리', by: 'vlog' });
+    if (NEW()) {
+      for (const u of st.units) {
+        const c = clipOf(u); u.ck = c ? c.kind : 'talk'; u.ci = c ? c.k : -1;
+        // 일상 대화의 "잠깐만요 그거 제 커피인데요!"는 NG가 아니다: 촬영을 멈추는 말(다시·NG·컷·죄송…)이 없고 낱말이 3개 넘으면 살린다
+        if (u.ck !== 'interview' && u.by === 'rule' && /NG/.test(u.why || '') && /잠깐|잠시/.test(u.text) && !/다시|엔지|NG|컷|스탠바이|죄송|한\s*번\s*더|큐/.test(u.text) && u.words.length > 3) Object.assign(u, { d: 'keep', why: '', by: '' });
+        if (u.ck === 'broll' && !(c && c.hasTalk)) Object.assign(u, { d: 'drop', why: '장면 클립 안의 소리', by: 'vlog' });
+      }
+    } else {
+      const brollRanges = st.clips.filter(c => c.kind === 'broll').map(c => [c.start, c.end]);
+      for (const u of st.units) if (brollRanges.some(([a, b]) => u.t0 >= a && u.t1 <= b)) Object.assign(u, { d: 'drop', why: '장면 클립 안의 소리', by: 'vlog' });
+    }
+    for (const u of st.units) { const d = st.pins[Math.round(u.t0)]; if (d) Object.assign(u, { d, why: d === 'drop' ? '직접 뺌' : '', by: 'user' }); } // 확인 화면에서 직접 바꾼 것
     // ② 장면 클립 화면 분석(영상 3개를 동시에 읽는다)
     const br = st.clips.filter(c => c.kind === 'broll'); let done = 0; const readers = [newReader(), newReader(), newReader()], q = br.slice();
     prog(0, br.length, `장면 클립 화면 보는 중… 0/${br.length}`);
@@ -2424,10 +2501,21 @@ $('btnAnalyze').onclick = async () => {
       c.win = bestWindow(c, c.frames || [], L, ref); c.on = !!c.win; c.why = c.err ? '영상을 열지 못함: ' + c.err : !c.win ? '쓸 구간 없음' : '';
       if (c.win && c.win.br < 25) { c.on = false; c.why = '너무 어두움'; } else if (c.win && c.win.sharp < 0.35) { c.on = false; c.why = '흐림'; } else if (c.win && c.win.shake > 4) { c.on = false; c.why = '심하게 흔들림'; }
     }
+    if (NEW()) { // 인터뷰 후보 클립은 사진 8장으로 화면 움직임만 본다(삼각대에 고정해 찍은 인터뷰 vs 들고 다니며 찍은 대화)
+      const iv = st.clips.filter(c => c.kind === 'interview' && !c.kindUser); let k = 0;
+      for (const c of iv) { prog(++k, iv.length, `인터뷰인지 보는 중… ${k}/${iv.length}`); try { await readers[0].open(fileUrl(c.media)); const a = c.inPoint / T, b = a + c.dur * c.rate, step = (b - a) / 9, d = []; let prev = null;
+        for (let s = a + step; s < b - 0.1; s += step) { const g = frameStats(await readers[0].at(s), prev).g, dd = prev ? frameStats(await readers[0].at(s + 0.2), g).diff / 0.2 : null; prev = g; if (dd != null) d.push(dd); }
+        const med = d.sort((x, y) => x - y)[d.length >> 1] || 0; c.move = med / ref.diff; if (c.move > 1.5) { c.kind = 'talk'; for (const u of st.units) if (u.ci === c.k) u.ck = 'talk'; }
+      } catch (e) {} }
+      // 일상 대화 클립의 소리 세기(이 PC 안에서만): 뜸 줄이기·말끝 반응 살리기에 쓴다
+      const ms = [...new Set(st.clips.filter(c => c.kind === 'talk' || c.kind === 'broll' && c.hasTalk).map(c => c.media).filter(Boolean))]; k = 0;
+      for (const m of ms) { prog(++k, ms.length, `말 사이 소리 재는 중… ${k}/${ms.length}`); await audioEnv(m); await tick(); }
+    }
     const vary = $('bVary').checked; if (vary) varyLen(br, L, ref);
-    // ③ GPT: 장면 사진 보기(12개씩) → 말 판단
+    // ③ GPT: 장면 사진 보기(12개씩) → 말 판단. 사진 보내기를 끄면 장면 판단은 이 PC 안의 화면 분석만 쓴다
     if (useAi) {
-      const cand = br.filter(c => c.win); let n = 0;
+      const cand = $('sendPics').checked ? br.filter(c => c.win) : []; let n = 0;
+      for (const c of cand) c.seen = Object.assign({}, c.win); // GPT가 본 구간: 길이를 바꿔도 이 순간은 벗어나지 않게
       for (let i = 0; i < cand.length; i += 12) {
         const part = cand.slice(i, i + 12); prog(i, cand.length, `GPT가 장면 사진을 보는 중… ${Math.min(i + 12, cand.length)}/${cand.length}`);
         const content = [{ type: 'text', text: brollPrompt(part, $('memo').value.trim(), vary ? L : 0) }], r = readers[0];
@@ -2439,17 +2527,22 @@ $('btnAnalyze').onclick = async () => {
       for (const c of br) if (c.fun) { const w = speechWin(c); if (w) c.win = w; c.on = true; c.why = ''; c.desc = (c.desc || '') + ' (재미 장면: 말까지 살림)'; }
       if (st.units.length) {
         prog(1, 2, 'GPT가 말을 판단하는 중… 보통 1~3분'); const keptTalk = st.units.filter(u => u.d !== 'drop').reduce((a, u) => a + (u.t1 - u.t0), 0) / T;
-        const brSec = br.filter(c => c.on && c.win).reduce((a, c) => a + (c.win.s1 - c.win.s0), 0), budget = Math.max(60, (+$('target').value || 10) * 60 - brSec);
+        // 분량은 최종 타임라인 초로(속도를 바꾼 클립은 원본 길이 ÷ 배율). 새 방식은 짧은 목표 영상이면 말 최소 분량도 줄인다
+        const tgt = (+$('target').value || 10) * 60, brSec = br.filter(c => c.on && c.win).reduce((a, c) => a + (c.win.s1 - c.win.s0) / (NEW() ? c.rate : 1), 0), budget = Math.max(NEW() ? Math.min(60, tgt * 0.4) : 60, tgt - brSec);
         const j = await ask(talkPrompt(st.units, budget, keptTalk, $('memo').value.trim())); const ids = x => { const v = x && x.i; if (Array.isArray(v)) { const r = []; for (let k = Math.min(+v[0], +v[v.length - 1]); k <= Math.max(+v[0], +v[v.length - 1]); k++) r.push(k); return r; } return [+v]; };
-        for (const x of j.drop || []) for (const i of ids(x)) { const u = st.units[i]; if (u && u.by !== 'vlog') Object.assign(u, { d: 'drop', why: String(x.why || 'GPT'), by: 'ai' }); }
-        for (const x of j.keep || []) for (const i of ids(x)) { const u = st.units[i]; if (u && u.by !== 'vlog') Object.assign(u, { d: 'keep', why: '되살림: ' + String(x.why || ''), by: 'ai' }); }
+        for (const x of j.drop || []) for (const i of ids(x)) { const u = st.units[i]; if (u && u.by !== 'vlog' && u.by !== 'user') Object.assign(u, { d: 'drop', why: String(x.why || 'GPT'), by: 'ai' }); }
+        for (const x of j.keep || []) for (const i of ids(x)) { const u = st.units[i]; if (u && u.by !== 'vlog' && u.by !== 'user') Object.assign(u, { d: 'keep', why: '되살림: ' + String(x.why || ''), by: 'ai' }); }
         st.chapters = (j.chapters || []).map(x => ({ u: st.units[+(Array.isArray(x.i) ? x.i[0] : x.i)], title: String(x.title || '').trim() })).filter(x => x.u && x.title);
         st.shorts = (j.shorts || []).map(x => { const v = ids(x); return { a: st.units[v[0]], b: st.units[v[v.length - 1]], why: String(x.why || '').trim() }; }).filter(x => x.a && x.b);
       }
     }
-    // 사진이 없는 장면 클립은 고른 구간 가운데 한 장
-    const r = readers[0]; for (const c of br) if (c.win && !c.thumb) { try { await r.open(fileUrl(c.media)); c.thumb = await r.jpg((c.win.s0 + c.win.s1) / 2); } catch (e) {} }
-    $('state').textContent = '분석했습니다. 아래 목록을 확인하고 3번에서 만드세요.';
+    if (NEW()) secondWins(br, ref);
+    // 사진이 없는 장면 클립은 고른 구간 가운데 한 장. 새 방식: 사진은 최종 구간에서 다시 뽑고(GPT가 본 뒤 구간이 바뀌었을 수 있음), 비슷한 화면 찾기용 작은 지문도 잰다
+    const r = readers[0];
+    for (const c of br) if (c.win) { const mid = (c.win.s0 + c.win.s1) / 2; try { await r.open(fileUrl(c.media)); if (!c.thumb || NEW() && c.thumbAt !== mid) { c.thumb = await r.jpg(mid); c.thumbAt = mid; } if (NEW()) c.sig = sigOf(await r.at(mid)); } catch (e) {} }
+    let note = '';
+    if (NEW()) { const d = dedupe(br), f = fitTarget(br), noEnv = st.clips.filter(c => c.kind === 'talk' && !ENV[c.media]).length; note = (noEnv ? ` 일상 대화 ${noEnv}개는 소리를 읽지 못해 말 사이 뜸을 줄이지 않았습니다.` : '') +(d ? ` 앞 장면과 거의 같은 화면 ${d}개를 뺐습니다.` : '') + (f ? ` 목표 길이에 맞추려고 장면 ${f}개를 뺐습니다.` : '') + (st.overTalk ? ` 말(일상·인터뷰)만 ${tc(st.overTalk)}로 목표보다 깁니다${useAi ? '' : ' — AI 없이 돌려 말은 줄이지 않았습니다'}. 장면은 그대로 두었으니 목록에서 말 클립을 끄거나 목표를 늘리세요.` : ''); }
+    $('state').textContent = '분석했습니다.' + note + ' 아래 목록을 확인하고 3번에서 만드세요.';
   } catch (er) { show('err2', '분석하지 못했습니다: ' + (er.message || er)); $('state').textContent = ''; }
   $('bar').hidden = true; $('btnAnalyze').disabled = false; renderClips(); refresh();
 };
@@ -2457,7 +2550,46 @@ $('btnAnalyze').onclick = async () => {
 /* ---------- 남길 구간: 말 클립은 컷편집 방식(발화 단위), 장면 클립은 고른 창. 모두 타임라인 시각(틱), 촬영 순서 그대로 ---------- */
 // 브이로그 대화는 인터뷰보다 느슨하게: 1초 안의 텀(웃음·리액션 사이)은 그대로, 말 끝 뒤 0.8초(웃음이 받아쓰기에 안 잡혀도 남게)
 const VLOG_CUT = { maxGap: 1.0, pre: 0.4, post: 0.8, qa: 0.8 };
+// 새 방식: 일상 대화는 질문→답→한 박자 쉼→웃음·표정까지(3.5초 안의 텀은 그대로, "음"·"아" 같은 반응도 살림, 말 끝 뒤 1초), 인터뷰는 컷편집 기본 규칙(촘촘하게)
+const VLOG_DAILY = { maxGap: 3.5, pre: 0.5, post: 1.0, qa: 1.5 };
+/* 소리를 잰 일상 대화(1차 편집본 기준: 장면은 오래, 그 안의 기다림은 짧게): 1초 넘는 뜸은 줄이되 그 사이에 소리(웃음·반응·상대 말)가 30% 넘게 있으면 3.5초까지 그대로.
+   말 끝 뒤는 소리가 이어지는 동안(최대 3초) 둔다. 소리를 못 잰 클립은 VLOG_DAILY 그대로 */
+const VLOG_TIGHT = { maxGap: 1.0, pre: 0.4, post: 0.3, qa: 0.8 };
+const ENV = {}; // 원본 파일 → 10ms 소리 세기 | null
+async function audioEnv(media) {
+  if (media in ENV) return ENV[media]; ENV[media] = null;
+  try {
+    const wav = media.replace(/\.[^.\\/]+$/, '') + ' Audio Extracted.wav'; let blob = null;
+    for (const p of /\.wav$/i.test(media) ? [media] : [wav, media]) { try { const r = await fetch(fileUrl(p)); if (r.ok) { blob = await r.blob(); break; } } catch {} }
+    if (!blob || !blob.size || blob.size > 1.5e9) return null; // shortcut: 1.5GB 넘는 파일은 통째로 풀지 않는다(메모리). 이런 원본이 많으면 조각 디코딩으로 바꾼다
+    const ab = await new OfflineAudioContext(1, 1, 8000).decodeAudioData(await blob.arrayBuffer()), n = ab.length, pcm = new Float32Array(n);
+    for (let ch = 0; ch < ab.numberOfChannels; ch++) { const d = ab.getChannelData(ch); for (let i = 0; i < n; i++) pcm[i] += d[i] / ab.numberOfChannels; }
+    return ENV[media] = E.energyEnvelope(pcm, 8000);
+  } catch (e) { return null; }
+}
+function soundRanges(c, us, env) {
+  const stepT = env.step * T / c.rate, on = t => env.voiced[Math.round((c.inPoint / T + (t - c.start) / T * c.rate) / env.step)] || 0;
+  const loud = (a, b) => { let v = 0, n = 0; for (let t = a; t < b; t += stepT) { n++; v += on(t); } return n ? v / n : 0; };
+  const rs = E.cutKeep(us.map(u => Object.assign({}, u, { protect: true })), VLOG_TIGHT).map(r => Object.assign({}, r));
+  for (let k = 0; k < rs.length; k++) { // 말 끝 뒤 소리(웃음)가 이어지면 잦아들 때까지
+    const r = rs[k], lim = Math.min(c.end, rs[k + 1] ? rs[k + 1].t0 : c.end, r.wb + 3 * T); let t = r.t1;
+    while (t < lim && on(t)) t += stepT; if (t > r.t1) { r.t1 = Math.min(lim, t + 0.15 * T); r.react = true; }
+  }
+  const m = []; for (const r of rs) { const p = m[m.length - 1]; if (p && (r.t0 <= p.t1 || r.t0 - p.t1 <= 3.5 * T && loud(p.t1, r.t0) >= 0.3)) { p.t1 = r.t1; p.wb = r.wb; } else m.push(r); }
+  return m;
+}
 function keepRanges() {
+  if (NEW()) {
+    const out = [], ut = c => st.units.filter(u => u.t0 < c.end && u.t1 > c.start);
+    for (const c of st.clips) {
+      if (!c.on) continue;
+      if (c.kind !== 'broll' || c.hasTalk) { const us = ut(c), env = c.kind !== 'interview' && ENV[c.media]; if (us.length) for (const r of env ? soundRanges(c, us, env) : E.cutKeep(c.kind === 'interview' ? us : us.map(u => Object.assign({}, u, { protect: true })), c.kind === 'interview' ? 'normal' : VLOG_DAILY)) { const t0 = Math.max(r.t0, c.start), t1 = Math.min(r.t1, c.end); if (t1 - t0 > T / 10) out.push({ t0, t1, wa: Math.max(r.wa, c.start), wb: Math.min(r.wb, c.end), kind: c.kind === 'interview' ? 'interview' : 'talk' }); } }
+      if (c.kind === 'broll') for (const w of [c.win, c.win2]) if (w) { const t0 = c.start + (w.s0 - c.inPoint / T) / c.rate * T, t1 = c.start + (w.s1 - c.inPoint / T) / c.rate * T; out.push({ t0: Math.round(Math.max(t0, c.start)), t1: Math.round(Math.min(t1, c.end)), wa: Math.round(t0), wb: Math.round(t1), kind: 'broll' }); }
+    }
+    out.sort((a, b) => a.t0 - b.t0); const m = []; // 겹치면 합친다(장면 창과 그 안의 말)
+    for (const r of out) { const p = m[m.length - 1]; if (p && r.t0 <= p.t1) { p.t1 = Math.max(p.t1, r.t1); p.wb = Math.max(p.wb, r.wb); if (r.kind !== 'broll') p.kind = r.kind; } else m.push(Object.assign({}, r)); }
+    return m.filter(r => r.t1 - r.t0 > T / 10);
+  }
   const out = [], talkOn = st.clips.filter(c => c.kind === 'talk' && c.on);
   // 붙어 있는 클립의 말은 한 구간으로 합쳐질 수 있어, 말 클립 경계마다 나눠 담는다(장면 클립·끈 클립 부분은 빠짐)
   if (st.units.length) for (const r of E.cutKeep(st.units, VLOG_CUT)) for (const c of talkOn) { const t0 = Math.max(r.t0, c.start), t1 = Math.min(r.t1, c.end); if (t1 - t0 > T / 10) out.push({ t0, t1, wa: Math.max(r.wa, c.start), wb: Math.min(r.wb, c.end), kind: 'talk' }); }
@@ -2470,20 +2602,89 @@ function keepRanges() {
 function renderClips() {
   const box = $('clips'), v = $('view').value; box.textContent = ''; if (!st.clips.length) return;
   for (const c of st.clips) {
-    if (v === 'talk' && c.kind !== 'talk' || v === 'broll' && c.kind !== 'broll' || v === 'off' && c.on) continue;
+    if (v === 'talk' && c.kind === 'broll' || v === 'broll' && c.kind !== 'broll' || v === 'off' && c.on) continue;
     const cb = el('input', { type: 'checkbox', 'aria-label': c.name + ' 쓰기' }); cb.checked = c.on; cb.onchange = () => { c.on = cb.checked; row.classList.toggle('off', !c.on); refresh(); };
-    const used = c.kind === 'broll' ? (c.win ? `${(c.win.s1 - c.win.s0).toFixed(1)}초 사용 (원본 ${tc(c.win.s0)}~)` : '') : (() => { const u = st.units.filter(u => u.t0 >= c.start && u.t1 <= c.end), k = u.filter(x => x.d !== 'drop'); return u.length ? `발화 ${k.length}/${u.length}개 남김` : ''; })();
+    const used = c.kind === 'broll' ? (c.win ? `${((c.win.s1 - c.win.s0) / (NEW() ? c.rate : 1)).toFixed(1)}초 사용 (원본 ${tc(c.win.s0)}~)${c.win2 ? ` + ${((c.win2.s1 - c.win2.s0) / c.rate).toFixed(1)}초 (원본 ${tc(c.win2.s0)}~)` : ''}${NEW() && c.rate !== 1 ? ` · 속도 ${Math.round(100 / c.rate)}%` : ''}` : '') : (() => { const u = st.units.filter(u => u.t0 >= c.start && u.t1 <= c.end), k = u.filter(x => x.d !== 'drop'); return u.length ? `발화 ${k.length}/${u.length}개 남김` : ''; })();
     const img = c.thumb ? el('img', { src: c.thumb, alt: c.desc || c.name, title: '눌러서 고른 구간 재생' }) : el('div', { style: 'width:128px;height:72px;border-radius:4px;background:var(--line)' });
     if (c.thumb && c.win) img.onclick = () => play(c);
     const row = el('div', { class: 'clip' + (c.on ? '' : ' off') }, cb, img,
       el('div', { style: 'min-width:0;display:flex;flex-direction:column;gap:2px' },
-        el('div', { class: 'actions', style: 'gap:6px' }, el('span', { class: 'k ' + c.kind, text: c.kind === 'talk' ? '말' : '장면' }), el('b', { text: c.name }), el('span', { class: 't', text: `${tc(c.start / T)} · ${c.dur.toFixed(1)}초` })),
-        c.desc ? el('div', { class: 'why', text: c.desc }) : null, c.kind === 'talk' && c.text ? el('div', { class: 'say', text: c.text.slice(0, 140) }) : null, c.why ? el('div', { class: 'why', style: 'color:var(--drop)', text: c.why }) : null),
+        el('div', { class: 'actions', style: 'gap:6px' }, kindBadge(c), el('b', { text: c.name }), el('span', { class: 't', text: `${tc(c.start / T)} · ${c.dur.toFixed(1)}초` })),
+        c.desc ? el('div', { class: 'why', text: c.desc }) : null, c.kind === 'talk' && c.text ? el('div', { class: 'say', text: c.text.slice(0, 140) }) : null, c.why ? el('div', { class: 'why', style: 'color:var(--drop)', text: c.why }) : null, review(c)),
       el('span', { class: 't', text: used }));
     box.append(row);
   }
 }
 $('view').onchange = renderClips;
+/* 확인: 말이 있는 클립마다 발화 목록(남김/뺌과 그 이유)과 원본·편집본 듣기. 체크를 바꾸면 고정되고, 다시 분석해도 그대로 둔다 */
+const srcOf = c => t => c.inPoint / T + (t - c.start) / T * c.rate;
+const clipSegs = c => keepRanges().map(r => [Math.max(r.t0, c.start), Math.min(r.t1, c.end)]).filter(([a, b]) => b - a > T / 20).map(([a, b]) => [srcOf(c)(a), srcOf(c)(b)]);
+function playSegs(c, segs) {
+  if (!segs.length) return; const p = $('player'); let i = 0; p.hidden = false; p.src = fileUrl(c.media);
+  p.onloadedmetadata = () => { p.currentTime = segs[0][0]; p.play().catch(() => {}); };
+  p.ontimeupdate = () => { if (p.currentTime >= segs[i][1] - 0.02) { if (++i < segs.length) p.currentTime = segs[i][0]; else p.pause(); } }; p.load();
+}
+function review(c) {
+  const us = st.units.filter(u => u.t0 >= c.start && u.t0 < c.end); if (!us.length || c.kind === 'broll' && !c.hasTalk) return null;
+  const box = el('details', {}, el('summary', { class: 'note', style: 'cursor:pointer', text: `발화 보기·듣기 (${us.filter(u => u.d !== 'drop').length}/${us.length} 남김)` }));
+  box.ontoggle = () => {
+    if (!box.open || box.dataset.done) return; box.dataset.done = 1;
+    box.append(el('div', { class: 'actions', style: 'gap:6px;margin:4px 0' },
+      el('button', { type: 'button', class: 'sm', text: '원본 듣기', onclick: () => playSegs(c, [[c.inPoint / T, c.inPoint / T + c.dur * c.rate]]) }),
+      el('button', { type: 'button', class: 'sm', text: '편집본 듣기', onclick: () => playSegs(c, clipSegs(c)) })));
+    for (const u of us) {
+      const cb = el('input', { type: 'checkbox', 'aria-label': '이 말 남기기' }), line = el('label', { style: 'display:flex;gap:6px;font-size:13px;align-items:baseline' }, cb, el('span', { class: 't', text: tc((u.t0 - c.start) / T) }), el('span', { text: u.text }), el('span', { class: 'why', style: 'color:var(--drop)' }));
+      const paint = () => { cb.checked = u.d !== 'drop'; line.style.opacity = cb.checked ? 1 : 0.55; line.lastChild.textContent = u.d === 'drop' ? `뺌${u.by === 'user' ? '(직접)' : u.by === 'ai' ? '(GPT)' : ''}: ${u.why || ''}` : u.by === 'user' ? '남김(직접)' : ''; };
+      cb.onchange = () => { Object.assign(u, { d: cb.checked ? 'keep' : 'drop', why: cb.checked ? '' : '직접 뺌', by: 'user' }); st.pins[Math.round(u.t0)] = u.d; paint(); refresh(); };
+      paint(); box.append(line);
+    }
+  };
+  return box;
+}
+/* 종류 표시: 새 방식에서는 눌러서 일상 → 인터뷰 → 장면으로 바꾼다. 일상·인터뷰끼리는 바로 반영, 장면과 오가면 다시 분석해야 화면 구간이 생긴다 */
+function kindBadge(c) {
+  const b = el('span', { class: 'k ' + c.kind, text: NEW() ? KIND[c.kind] : (c.kind === 'talk' ? '말' : '장면') });
+  if (!NEW()) return b;
+  b.setAttribute('role', 'button'); b.tabIndex = 0; b.title = '눌러서 종류 바꾸기 (일상 → 인터뷰 → 장면)';
+  const turn = () => { const was = c.kind; c.kindUser = true; c.kind = { talk: 'interview', interview: 'broll', broll: 'talk' }[c.kind]; c.hasTalk = c.words >= 2;
+    for (const u of st.units) if (u.ci === c.k) { u.ck = c.kind; if (u.by === 'vlog' && c.kind !== 'broll') Object.assign(u, { d: 'keep', why: '', by: '' }); }
+    if (was === 'broll' || c.kind === 'broll') $('state').textContent = `${c.name}: ${KIND[c.kind]}(으)로 바꿨습니다. 장면 구간을 다시 고르려면 "분석하기"를 다시 누르세요.`;
+    renderClips(); refresh(); };
+  b.onclick = turn; b.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); turn(); } };
+  return b;
+}
+$('editMode').onchange = () => { store.set('vlog-mode', $('editMode').value); if (st.P) pickSeq(+$('seqSel').value || 0); refresh(); $('state').textContent = '편집 방식을 바꿨습니다. "분석하기"를 다시 눌러 주세요.'; };
+$('sendPics').onchange = () => store.set('vlog-pics', $('sendPics').checked);
+/* ---------- 템포: 이 업체의 완성된 브이로그에서 장면 컷 길이를 잰다(평균 하나가 아니라 가운데·짧은 쪽·긴 쪽) ---------- */
+const clientOf = n => String(n || '').replace(/\.prproj$/i, '').split('_')[0] || '공통';
+function tempoOf(P) {
+  const seq = E.analyzeMid(P).seq, tr = seq.vtracks.map(t => P.items(t).map(n => P.info(n)).filter(c => c.kind === 'video')).sort((a, b) => b.length - a.length)[0] || [];
+  // 받아쓰기가 있는 완성본이면 말이 없는(낱말 2개 미만) 컷만 장면 컷으로 잰다. 없으면 8초 이하 컷 전부(짧은 대화 컷이 섞임). 8초 넘는 컷은 말·인터뷰로 보고 뺀다
+  let ws = []; try { ws = (E.cutVoices(P, seq).sort((a, b) => b.words.length - a.words.length)[0] || { words: [] }).words; } catch {}
+  const cuts = tr.map(c => ({ d: (c.end - c.start) / T, n: ws.filter(w => w.t >= c.start && w.t < c.end).length })).filter(x => x.d > 0.3 && x.d <= 8);
+  const out = (ws.length ? cuts.filter(x => x.n < 2) : cuts).map(x => x.d); out.mixed = !ws.length; return out;
+}
+const TEMPO_MIN = 20; // 장면 컷이 이보다 적으면 가운데 값을 장면 길이에 강제로 쓰지 않는다(표본이 적음)
+const qt = (v, p) => { const s = v.slice().sort((a, b) => a - b); return s.length ? s[Math.min(s.length - 1, Math.floor(p * s.length))] : 0; };
+async function loadTempo() {
+  const name = clientOf(st.name); let t = (store.get('vlog-tempo') || {})[name] || null;
+  const LA = learnApi(); if (!t && LA) try { const it = ((await LA.load({ tool: 'vlogtempo', client: name })).items || []).filter(x => x && x.kind === 'tempo').sort((a, b) => b.at - a.at)[0]; if (it) t = it; } catch {}
+  const few = t && t.cuts < TEMPO_MIN;
+  st.tempo = t && NEW() && !few ? { mid: t.mid, lo: Math.max(1, Math.round(t.p25 * 0.8 * 10) / 10), hi: Math.min(6, Math.round(t.p75 * 1.2 * 10) / 10) } : null;
+  $('tempoNote').textContent = t ? `${name}: 완성본 ${t.files}편에서 잰 장면 컷 가운데 ${t.mid.toFixed(1)}초 (짧은 쪽 ${t.p25.toFixed(1)}초 · 긴 쪽 ${t.p75.toFixed(1)}초, 컷 ${t.cuts}개${t.mixed ? ', 받아쓰기가 없어 짧은 대화 컷도 섞임' : ''})${few ? ` — 컷이 ${TEMPO_MIN}개보다 적어 참고만 합니다` : NEW() ? ' — 장면 길이에 씁니다' : ''}` : `${name}: 완성본으로 잰 템포가 없습니다. 만족한 완성본 프로젝트를 넣으면 장면 길이를 맞춥니다.`;
+  if (st.tempo) $('bLen').value = Math.round(t.mid * 2) / 2;
+}
+$('btnTempo').onclick = () => $('fileTempo').click();
+$('fileTempo').onchange = async e => {
+  const fs = [...e.target.files]; e.target.value = ''; if (!fs.length) return; $('tempoNote').textContent = '완성본을 재는 중…'; const all = []; let n = 0, name = '';
+  let mixed = false;
+  for (const f of fs) { try { const P = await E.Proj.fromBytes(new Uint8Array(await f.arrayBuffer()), f.name), v = tempoOf(P); all.push(...v); mixed = mixed || v.mixed; n++; name = name || clientOf(f.name); } catch (er) { show('err2', `${f.name}: 읽지 못했습니다 (${er.message})`); } }
+  if (all.length < 5) { $('tempoNote').textContent = '장면 컷을 충분히 찾지 못했습니다(8초 이하 컷 5개 이상 필요).'; return; }
+  name = st.name ? clientOf(st.name) : name; const t = { kind: 'tempo', at: Date.now(), files: n, cuts: all.length, mixed, mid: qt(all, 0.5), p25: qt(all, 0.25), p75: qt(all, 0.75) };
+  const m = store.get('vlog-tempo') || {}; m[name] = t; store.set('vlog-tempo', m);
+  const LA = learnApi(); if (LA) try { await LA.put({ tool: 'vlogtempo', client: name, rec: 'tempo', items: [t] }); } catch {}
+  await loadTempo();
+};
 function play(c) { const p = $('player'); p.hidden = false; p.src = fileUrl(c.media); p.onloadedmetadata = () => { p.currentTime = c.win.s0; p.play().catch(() => {}); }; p.ontimeupdate = () => { if (p.currentTime >= c.win.s1) p.pause(); }; p.load(); }
 
 function refresh() {
@@ -2492,10 +2693,16 @@ function refresh() {
   if (analyzed) {
     const ks = keepRanges(), sec = k => ks.filter(r => !k || r.kind === k).reduce((a, r) => a + r.t1 - r.t0, 0) / T, on = st.clips.filter(c => c.on);
     $('stats').hidden = false; $('stats').textContent = '';
-    for (const [b, s] of [[tc(sec()), '예상 길이'], [tc(sec('talk')), '말'], [tc(sec('broll')), '장면'], [ks.length + '개', '남길 구간'], [`${on.length}/${st.clips.length}`, '쓰는 클립']]) $('stats').append(el('div', { class: 'stat' }, el('b', { text: b }), el('span', { text: s })));
+    for (const [b, s] of [[tc(sec()), '예상 길이'], [tc(sec('talk')), NEW() ? '일상 대화' : '말'], ...(NEW() ? [[tc(sec('interview')), '인터뷰']] : []), [tc(sec('broll')), '장면'], [ks.length + '개', '남길 구간'], [`${on.length}/${st.clips.length}`, '쓰는 클립']]) $('stats').append(el('div', { class: 'stat' }, el('b', { text: b }), el('span', { text: s })));
   }
 }
 
+/* 비교용 편집 계획: 남길 구간마다 [원본 파일 이름(확장자 뺌), 원본 시작초, 원본 끝초, 편집본 시작초, 편집본 끝초] — 사람 편집본과 견주는 채점 도구(check.py) 형식 */
+function planJson() {
+  const body = [], r6 = x => Math.round(x * 1e6) / 1e6; let out = 0;
+  for (const r of keepRanges()) for (const c of st.clips) { const t0 = Math.max(r.t0, c.start), t1 = Math.min(r.t1, c.end); if (t1 - t0 <= 0) continue; const s = srcOf(c), d = (t1 - t0) / T; body.push([String(c.name).replace(/\.[^.]+$/, ''), r6(s(t0)), r6(s(t1)), r6(out), r6(out + d)]); out += d; }
+  return { body, preview: [], overlay: [] };
+}
 /* ---------- 3. 만들기 ---------- */
 async function saveOut(bytes, name) {
   const LA = learnApi();
@@ -2532,8 +2739,9 @@ $('btnBuild').onclick = async () => {
 /* GPT 연결: 편집 도구 모음 안이면 허브 설정을 받아 쓴다 */
 (() => { const s = store.get('vlog-ai') || {}; if (s.base) $('gptBase').value = s.base; if (s.model) $('gptModel').value = s.model; if (s.key) { $('gptKey').value = s.key; $('gptKeep').checked = true; } if (s.mode) $('aiMode').value = s.mode; })();
 for (const id of ['aiMode', 'gptBase', 'gptModel', 'gptKey', 'gptKeep']) $(id).addEventListener('change', () => { const o = { mode: $('aiMode').value, base: $('gptBase').value.trim(), model: $('gptModel').value.trim() }; if ($('gptKeep').checked) o.key = $('gptKey').value.trim(); store.set('vlog-ai', o); });
+{ const m = store.get('vlog-mode'), p = store.get('vlog-pics'); if (m === 'old' || m === 'new') $('editMode').value = m; if (p === false) $('sendPics').checked = false; }
 E.hubGpt(document); refresh();
-window.__vlog = { st, keepRanges, extras, talkPrompt, brollPrompt, speechWin, scanClip, bestWindow, newReader, pickSeq };
+window.__vlog = { st, planJson, soundRanges, audioEnv, ENV, review, keepRanges, extras, talkPrompt, brollPrompt, speechWin, scanClip, bestWindow, newReader, pickSeq, varyLen, dedupe, fitTarget, secondWins, sigDiff, clipKind, tempoOf, loadTempo };
 </script>
 </body>
 </html>
