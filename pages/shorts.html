@@ -347,9 +347,17 @@ class Proj {
   }
 
   /* ----- 읽기 ----- */
+  /* 다시 읽은 프로젝트에서 같은 시퀀스 찾기: 고유 ID → (위치+이름) → 이름이 하나뿐일 때. 정할 수 없으면 엉뚱한 시퀀스를 고치지 않게 멈춘다 */
+  sameSeq(want) {
+    const all = this.seqs(), byUid = want.uid ? all.filter(s => s.uid === want.uid) : [];
+    if (byUid.length === 1) return byUid[0];
+    const at = all[want.i]; if (!byUid.length && at && at.name === want.name) return at;
+    const named = all.filter(s => s.name === want.name); if (named.length === 1 && !byUid.length) return named[0];
+    throw new Error(`편집할 시퀀스("${want.name}")를 하나로 정하지 못했습니다. 같은 이름의 시퀀스가 있으면 프리미어에서 이름을 구분해 저장한 뒤 다시 넣어 주세요.`);
+  }
   seqs() {
-    return chs(this.root, 'Sequence').map(s => {
-      const o = { node: s, name: txt(ch(s, 'Name')) || '(이름 없음)', w: 1920, h: 1080, frame: 8467200000, vtracks: [], atracks: [] };
+    return chs(this.root, 'Sequence').map((s, i) => {
+      const o = { node: s, i, uid: s.getAttribute('ObjectUID') || '', name: txt(ch(s, 'Name')) || '(이름 없음)', w: 1920, h: 1080, frame: 8467200000, vtracks: [], atracks: [] };
       for (const tg of chs(ch(s, 'TrackGroups'), 'TrackGroup')) {
         const g = this.deref(ch(tg, 'Second')); if (!g) continue;
         const tracks = chs(ch(g, 'TrackGroup', 'Tracks'), 'Track').map(t => this.deref(t)).filter(Boolean);
@@ -628,7 +636,7 @@ class Proj {
 
 /* ---------------- 미드폼 분석 ---------------- */
 function analyzeMid(M, pick) { // pick: 이 이름의 시퀀스를 본편으로 (기획쇼츠: 촬영 원본 시퀀스)
-  const seqs = M.seqs().filter(s => !pick || s.name === pick); let best = null, bestN = -1;
+  const seqs = pick && typeof pick === 'object' ? [M.sameSeq(pick)] : M.seqs().filter(s => !pick || s.name === pick); let best = null, bestN = -1;
   // 본편 = 영상(또는 중첩 시퀀스) 클립이 가장 많은 시퀀스. 클립 수만 세면 자막만 잔뜩 든 시퀀스(가져온 자막 XML)를 고를 수 있다
   for (const s of seqs) { let n = 0, v = 0; for (const t of s.vtracks) for (const it of M.items(t)) { n++; const k = M.info(it).kind; if (k === 'video' || k === 'seq') v++; } const sc = v * 1e6 + n; if (sc > bestN) { bestN = sc; best = s; } }
   if (!best) throw new Error('미드폼 프로젝트에서 시퀀스를 찾지 못했습니다');
@@ -2111,7 +2119,7 @@ const capTrim = s => String(s).replace(/(?<![.\d])[.,。、](?![.\d])(?=["'”�
 // 숫자 바로 뒤 단위를 한글로 적은 것은 영어 단위로 ("1밀리미터가" → "1mm가"). 숫자 없이 쓴 낱말("밀리미터 단위")은 둔다
 const UNITS = [['나노미터', 'nm'], ['밀리미터', 'mm'], ['미리미터', 'mm'], ['센티미터', 'cm'], ['센치미터', 'cm'], ['킬로미터', 'km'], ['밀리그램', 'mg'], ['미리그램', 'mg'], ['킬로그램', 'kg'], ['밀리리터', 'ml'], ['미리리터', 'ml'], ['씨씨', 'cc'], ['퍼센트', '%'], ['프로', '%'], ['센치', 'cm'], ['센티', 'cm'], ['미리', 'mm'], ['그램', 'g'], ['리터', 'L']];
 // 긴 단위 낱말(3자 이상: 밀리미터·퍼센트 등)은 숫자가 없어도 바꾼다("밀리미터 단위로" → "mm 단위로"). 짧은 말(미리·프로·그램·센티)은 숫자 뒤일 때만 — "미리 예약", "프로 선수"는 단위가 아니다
-const unitFix = s => String(s).replace(new RegExp('(\\d)?(\\s?)(' + UNITS.map(u => u[0]).join('|') + ')', 'g'), (m, d, sp, w) => d ? d + UNITS.find(u => u[0] === w)[1] : w.length >= 3 ? sp + UNITS.find(u => u[0] === w)[1] : m);
+const unitFix = s => String(s).replace(new RegExp('(\\d)?(\\s?)(' + UNITS.map(u => u[0]).join('|') + ')', 'g'), (m, d, sp, w) => d && sp && w.length < 3 ? m : d ? d + UNITS.find(u => u[0] === w)[1] : w.length >= 3 ? sp + UNITS.find(u => u[0] === w)[1] : m);
 function capFixPrompt(cap, script) {
   return `너는 한국어 영상 자막 교정자다. 아래 자막 줄마다 맞춤법과 띄어쓰기만 고쳐라.
 - 말투·어휘·어순·내용은 바꾸지 마라. 입말 그대로 둔다(예: "근데", "되게", "~거든요", "막"). 더 좋은 표현으로 바꾸지 마라.
@@ -2136,7 +2144,11 @@ ${script ? '\n[대본]\n' + String(script).slice(0, 30000) + '\n' : ''}
 ${cap.clips.map((c, i) => `${i} | ${c.text}`).join('\n')}`;
 }
 /* GPT 답을 받아 줄마다 적용한다. 글자 뼈대가 크게 달라진 줄(뜻이 바뀌었을 수 있음)은 받지 않고 원래대로 둔다 */
+/* 뜻이 바뀌는 교정을 막는다: 숫자가 달라지거나(100만 → 1000만), 부정 표현 수가 달라지면(가능 → 불가능) 받지 않고 원문을 둔다 */
+const capNums = s => (unitFix(String(s || '')).match(/\d+(?:[.,]\d+)*/g) || []).join('|');
+const capNegs = s => (String(s || '').match(/불가|불필요|안\s|안돼|않|못\s|못하|없|아니|마세요|말고|금지/g) || []).length;
 function capApplyFix(cap, ans) {
+  const trimOnly = !!(ans && ans.trimOnly); // "끝 온점·반점만 지우기": 문장부호만, 글자(단위 포함)는 건드리지 않는다
   // 영어 약어로 바꾼 줄도 받도록 알파벳은 우리말 이름으로 읽어 비교한다 (SNS → 에스엔에스)
   const ABC = '에이 비 씨 디 이 에프 지 에이치 아이 제이 케이 엘 엠 엔 오 피 큐 알 에스 티 유 브이 더블유 엑스 와이 지'.split(' ');
   const texts = cap.clips.map(c => c.text), got = new Map(), changed = [], rejected = [], norm = s => unitFix(s || '').replace(/[A-Za-z]/g, ch => ABC[ch.toUpperCase().charCodeAt(0) - 65]).replace(/[\s.,!?~"'“”‘’·…:;()\-]/g, '');
@@ -2146,8 +2158,9 @@ function capApplyFix(cap, ans) {
     let v = got.has(i) ? got.get(i) : t;
     if (got.has(i)) { const a = norm(t), b = norm(v), L = a && b ? lcsAlign(a, b).len : 0, same = L / Math.max(a.length, b.length || 1);
       // 대본을 보고 바꾼 줄은 낱말 표기만 바꿨어야 한다: 대본 말이 들어가거나 한 말이 빠졌으면(더하거나 뺀 글자 6자 넘게) 받지 않는다
-      if (same < 0.75 || (bySc.has(i) && (b.length - L > 6 || a.length - L > 6))) { rejected.push({ i, from: t, to: v }); v = t; } }
-    v = unitFix(capTrim(v)); if (v !== t) changed.push({ i, from: t, to: v, by: got.has(i) && !rejected.some(r => r.i === i) ? (unitFix(capTrim(t)) === v ? 'trim' : bySc.has(i) ? 'script' : 'gpt') : 'trim' }); texts[i] = v;
+      const why = same < 0.75 || (bySc.has(i) && (b.length - L > 6 || a.length - L > 6)) ? '글자가 많이 바뀜' : capNums(t) !== capNums(v) ? '숫자가 바뀜' : capNegs(t) !== capNegs(v) ? '부정·긍정이 바뀜' : '';
+      if (why) { rejected.push({ i, from: t, to: v, why }); v = t; } }
+    v = trimOnly ? capTrim(v) : unitFix(capTrim(v)); if (v !== t) changed.push({ i, from: t, to: v, by: got.has(i) && !rejected.some(r => r.i === i) ? ((trimOnly ? capTrim(t) : unitFix(capTrim(t))) === v ? 'trim' : bySc.has(i) ? 'script' : 'gpt') : 'trim' }); texts[i] = v;
   });
   return { texts, changed, rejected };
 }
@@ -2341,8 +2354,8 @@ async function load(k, file) {
       // 이미 만든 쇼츠만 든 프로젝트(세로 시퀀스뿐): 받아쓰기한 촬영 원본이 없어 기획쇼츠를 할 수 없다
       if (!base && P.seqs().length && P.seqs().every(s => s.h > s.w)) throw new Error(`이 프로젝트에는 세로 쇼츠 시퀀스 ${P.seqs().length}개만 있고, 쇼츠를 잘라 온 가로 촬영 원본 시퀀스가 없습니다. 이미 만든 쇼츠 프로젝트로 보입니다. 기획쇼츠는 촬영 원본 시퀀스를 프리미어에서 받아쓰기(텍스트 패널 → 받아쓰기)하고 저장한 프로젝트를 넣어야 합니다.`);
       if (!base) throw new Error(topics.length ? '주제별 시퀀스는 찾았지만 그 시퀀스들을 잘라 온 촬영 원본 전체 시퀀스(받아쓰기 한 것)가 없습니다. 원본 전체 시퀀스도 같은 프로젝트에 남겨 두고 저장해서 넣어 주세요.' : '이 프로젝트에는 프리미어 받아쓰기가 없습니다. 프리미어에서 촬영 원본 시퀀스를 받아쓰기(텍스트 패널 → 받아쓰기)한 뒤 저장해서 넣어 주세요.');
-      const an = E.analyzeMid(P, base.s.name), end = Math.max(0, ...an.seq.vtracks.concat(an.seq.atracks).flatMap(t => P.items(t).map(n => P.info(n).end)));
-      st.ks = { bytes, name: file.name, seq: an.seq.name, words: base.v.words, clips: base.v.clips, end, topics: topics.length >= 2 ? topics : null }; st.M = P; st.mBytes = bytes; st.an = an; st.tr = E.transcript(an);
+      const an = E.analyzeMid(P, base.s.uid != null ? base.s : base.s.name), end = Math.max(0, ...an.seq.vtracks.concat(an.seq.atracks).flatMap(t => P.items(t).map(n => P.info(n).end)));
+      st.ks = { bytes, name: file.name, seq: an.seq.name, seqRef: { i: an.seq.i, uid: an.seq.uid, name: an.seq.name }, words: base.v.words, clips: base.v.clips, end, topics: topics.length >= 2 ? topics : null }; st.M = P; st.mBytes = bytes; st.an = an; st.tr = E.transcript(an);
       if (st.ks.topics) $('name' + k).dataset.note = ` — 사람이 나눈 주제별 시퀀스 ${topics.length}개를 편으로 씁니다`;
     }
     else if (k === 'M') { st.M = P; st.mBytes = bytes; st.an = E.analyzeMid(P); st.tr = E.transcript(st.an);
@@ -2752,9 +2765,9 @@ async function applySplit(j) {
   const keep = E.cutKeep(U, 'normal', K.end).filter(r => order.has(r.grp)).sort((a, b) => order.get(a.grp) - order.get(b.grp) || a.t0 - b.t0);
   keep.forEach((r, k) => { if (k && keep[k - 1].grp !== r.grp) r.gap = 5 * T; }); // 편 사이 5초 (사람이 만든 기획쇼츠: 4~6초)
   for (let k = 1; k < keep.length; k++) if (keep[k].grp === keep[k - 1].grp && keep[k].t0 < keep[k - 1].t1) keep[k].t0 = keep[k - 1].t1;
-  const P2 = await E.Proj.fromBytes(K.bytes, K.name), seq2 = P2.seqs().find(s => s.name === K.seq); if (!seq2) throw new Error('촬영 원본 시퀀스를 다시 찾지 못했습니다.');
+  const P2 = await E.Proj.fromBytes(K.bytes, K.name), seq2 = P2.sameSeq(K.seqRef || { i: -1, uid: '', name: K.seq }); if (!seq2) throw new Error('촬영 원본 시퀀스를 다시 찾지 못했습니다.');
   const r = E.buildCut(P2, seq2, keep), bytes = await P2.encode(), M = await E.Proj.fromBytes(bytes, K.name);
-  st.M = M; st.mBytes = bytes; st.an = E.analyzeMid(M, K.seq); st.tr = E.transcript(st.an); st.cuts = null;
+  st.M = M; st.mBytes = bytes; st.an = E.analyzeMid(M, K.seqRef || K.seq); st.tr = E.transcript(st.an); st.cuts = null;
   if (st.plan) st.an.refLines = st.plan.split(/\n+/).map(s => s.trim()).filter(Boolean); // 말자막 받아쓰기를 바로잡을 근거 = 대본
   // 주제별 시퀀스 정리용: 편마다 원본에서 처음 남긴 말 ~ 마지막 남긴 말 (사이의 재촬영·NG도 그대로 둔 대략 나누기)
   st.ksTopicCut = TP ? null : shorts.map(s => { const us = U.filter(u => u.grp === s.g); return { n: s.n, title: s.title, t0: Math.min(...us.map(u => u.t0)), t1: Math.max(...us.map(u => u.t1)) }; });
@@ -2779,7 +2792,7 @@ async function askAllDetails() {
 }
 /* 촬영 원본 + 편 나누기 결과 → 원본 시퀀스를 편마다 복제해 그 편 구간만 남긴 "쇼츠01_제목" 시퀀스들을 빈 하나에 모은 새 프로젝트 */
 async function buildTopicProject() {
-  const K = st.ks, P = await E.Proj.fromBytes(K.bytes, K.name), seq = P.seqs().find(s => s.name === K.seq); if (!seq) throw new Error('촬영 원본 시퀀스를 다시 찾지 못했습니다.');
+  const K = st.ks, P = await E.Proj.fromBytes(K.bytes, K.name), seq = P.sameSeq(K.seqRef || { i: -1, uid: '', name: K.seq }); if (!seq) throw new Error('촬영 원본 시퀀스를 다시 찾지 못했습니다.');
   const pad = T * 1, uids = [], names = [];
   st.ksTopicCut.forEach((s, k) => {
     const name = `쇼츠${String(k + 1).padStart(2, '0')}_${s.title.replace(/[\\/:*?"<>|]/g, ' ').trim()}`.slice(0, 80);

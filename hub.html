@@ -464,7 +464,10 @@ function slStart() { clearInterval(slTimer); slTimer = 0; const c = slCfg(); if 
 async function slPoll() {
   if (slBusy) return; slBusy = true;
   try { let c = slCfg(); if (!c.last) { slSet({ last: String(Date.now() / 1000), err: '' }); return; } // 켠 뒤에 온 메시지부터
-    const j = await slApi('conversations.history', { channel: c.chan, oldest: c.last, limit: '50' }), all = (j.messages || []).sort((a, b) => +a.ts - +b.ts);
+    // 새 메시지가 한 번에 오는 양(50건)보다 많아도 다음 쪽까지 다 읽고, 오래된 것부터 한 번씩만 처리한다
+    const seen = new Set(), all = []; let cursor = '', pages = 0;
+    do { const j = await slApi('conversations.history', { channel: c.chan, oldest: c.last, limit: '100', cursor }); for (const m of j.messages || []) if (!seen.has(m.ts)) { seen.add(m.ts); all.push(m); } cursor = j.has_more && j.response_metadata && j.response_metadata.next_cursor || ''; } while (cursor && ++pages < 50);
+    all.sort((a, b) => +a.ts - +b.ts);
     for (const m of all) { if (!m.bot_id && !m.subtype && m.text) await slHandle(m); slSet({ last: m.ts }); }
     slSet({ ok: Date.now(), err: '' });
   } catch (e) { slSet({ err: e.message }); } finally { slBusy = false; slDraw(); }
@@ -737,7 +740,7 @@ function onFrameLoad(id) {
 }
 
 /* ================= 버전 · 업데이트 알림 · 학습 폴더 (예전 프로그램 틀에는 없을 수 있다) ================= */
-const VER_LABEL = 'ver.1211.206'; // 배포할 때 publish-update.js 가 "ver.월일.번호"로 채운다
+const VER_LABEL = 'ver.1214.208'; // 배포할 때 publish-update.js 가 "ver.월일.번호"로 채운다
 const ver = $('ver');
 if (window.appUpdate) {
   appUpdate.info().then(i => { ver.textContent = VER_LABEL.endsWith('.' + i.n) ? VER_LABEL : 'ver.' + i.n; }).catch(() => {});
