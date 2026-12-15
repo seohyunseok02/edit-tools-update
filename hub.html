@@ -101,6 +101,7 @@ nav button[hidden]{display:none}
 #gptToast.fail{border-left-color:#8a3a0a}
 #gptToast b{font-size:15px;flex:1}
 #omokToast b{font-size:15px;cursor:pointer}
+#tab-stats[data-study]:not([data-study=""])::after{content:attr(data-study);margin-left:auto;font-size:11px;font-weight:600;white-space:nowrap;opacity:.88;border:1px solid currentColor;padding:1px 5px;border-radius:5px}
 </style>
 </head>
 <body>
@@ -235,10 +236,140 @@ nav button[hidden]{display:none}
   </div>
 </dialog>
 <script>
+// 거래처 자료(업체 목록·학습 예시)는 공개 업데이트에 넣지 않고 팀 공유 학습 폴더에서 받아 화면들에 넘긴다
+window.learnApi?.load({ tool: 'finishpack', client: '공통' }).then(r => { const p = (r.items || []).filter(x => x && x.book && x.defaultSources).sort((a, b) => (b.v || 0) - (a.v || 0))[0]; if (!p) return; const s = JSON.stringify(p); if (localStorage.getItem('finishPack') !== s) localStorage.setItem('finishPack', s); }).catch(() => {});
+</script>
+<script>
+
+// Screen-only support for installations without the native timeline worker.
+// Folder access is read-only, opt-in and stored separately from the single-video picker.
+(()=>{
+ if(window.timelineApi||!window.learnApi)return;
+ const key='team-study-v1', dbName='FinishFolderChoice1';
+ let active=false,starting=false,seq=0,frame=null,selection=null,retry=0,details={},node=localStorage.getItem('Finish/automaticOwner')||'';
+ const cfg=async(write,value)=>{
+   const db=await new Promise((ok,no)=>{
+     const o=indexedDB.open(dbName,1);
+     o.onupgradeneeded=()=>o.result.createObjectStore('config');
+     o.onsuccess=()=>ok(o.result);o.onerror=()=>no(o.error);
+   });
+   try{return await new Promise((ok,no)=>{
+     const t=db.transaction('config',write?'readwrite':'readonly'),s=t.objectStore('config');
+     const op=write?(value?s.put(value,key):s.delete(key)):s.get(key);
+     t.oncomplete=()=>ok(op.result);t.onabort=()=>no(t.error||Error('저장 실패'));
+   })}finally{db.close()}
+ };
+ const digest=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))),x=>x.toString(16).padStart(2,'0')).join('');
+ const status=()=>({...details,node,active,running:!!frame,paused:!!selection?.paused,selected:!!selection,folder:selection?.dir?.name||'',screen:true});
+ function note(extra={}){
+   details={...details,...extra};
+   const t=document.getElementById('tab-stats');
+   if(t){
+     const label=!active?'':details.phase==='permission'?'권한 확인':details.phase==='unavailable'?'연결 대기':details.phase==='storage'?'저장 확인':!selection?'폴더 지정':selection.paused?'일시정지':details.phase==='scan'?'분석 중':'';
+     t.dataset.study=label;t.title=label?'자동 학습 · '+label:'학습 현황';
+   }
+   document.dispatchEvent(new Event('team-study-state'));
+ }
+ function stop(){
+   seq++;clearTimeout(retry);
+   if(frame){frame.remove();frame=null}
+ }
+ async function boot(ask){
+   stop();const id=seq;
+   if(!active)return;
+   if(!selection){note({phase:'choose'});return}
+   if(selection.paused){note({phase:'paused'});return}
+   const dir=selection.dir;
+   try{
+     const access={mode:'read'};
+     let permission=await dir.queryPermission(access);
+     if(id!==seq)return;
+     if(permission==='prompt'&&ask&&navigator.userActivation?.isActive)permission=await dir.requestPermission(access);
+     if(id!==seq)return;
+     if(permission!=='granted'){note({phase:'permission'});return}
+     // Probe the handle without walking unrelated folders.
+     await dir.keys().next();
+     if(id!==seq)return;
+     const me=await window.learnApi.config();
+     if(!me?.me)throw Error('식별값 확인 실패');
+     const hash=(await digest('screen-study-v1/'+me.me)).slice(0,10);
+     if(id!==seq)return;
+     node=hash;localStorage.setItem('Finish/automaticOwner',node);
+     const child=document.createElement('iframe');
+     child.hidden=true;child.title='자동 학습';child.src='pages/study.html';
+     frame=child;document.body.append(child);note({phase:'scan'});
+     retry=setTimeout(()=>{if(id===seq&&!child.contentWindow?.studyReady)unavailable('problem')},30000);
+   }catch(e){
+     if(id!==seq)return;
+     if(['SecurityError','NotAllowedError'].includes(e?.name))note({phase:'permission'});
+     else unavailable('unavailable');
+   }
+ }
+ function unavailable(phase){
+   stop();note({phase});
+   if(phase!=='permission')retry=setTimeout(()=>boot(false),180000);
+ }
+ async function login(){
+   if(active)return;
+   active=true;stop();const id=seq;details={phase:'starting'};note();
+   try{
+    const stored=await cfg(false);
+    if(id!==seq)return;
+    selection=stored?.dir?.kind==='directory'?stored:null;
+    await boot(true);
+   }catch{if(id===seq)note({phase:'storage'})}
+ }
+ async function change(type,dir){
+   if(!active||starting)throw Error('로그인한 뒤 다시 시도해 주세요.');
+   starting=true;
+   const id=seq;
+   try{
+    let next=selection;
+    if(type==='pick'){
+      if(!dir){
+       if(!window.showDirectoryPicker)throw Error('이 버전은 자동 폴더 연결을 지원하지 않습니다. 아래 수동 일괄 분석을 사용할 수 있습니다.');
+       dir=await window.showDirectoryPicker({id:'team-study',mode:'read'});
+      }
+      if(dir?.kind!=='directory')throw Error('업체별 폴더가 들어 있는 01_project를 선택하세요.');
+      if(!/^01[_ ]?projects?$/i.test(dir.name)&&!confirm('선택한 폴더가 01_project가 아닙니다. 업체별 하위 폴더가 있는 프로젝트 전용 폴더가 맞나요? 이 폴더의 완성본 통계를 자동 공유합니다.'))return;
+      if(await dir.queryPermission({mode:'read'})!=='granted'&&await dir.requestPermission({mode:'read'})!=='granted')throw Error('폴더 읽기 권한이 필요합니다.');
+      await dir.keys().next();
+      const same=selection?.dir&&await dir.isSameEntry(selection.dir).catch(()=>false);
+      next={dir,paused:false,scope:same?selection.scope:crypto.randomUUID()};
+    }else if(type==='forget'){next=null}
+    else if(selection)next={...selection,paused:type==='pause'};
+    if(id!==seq||!active)return;
+    await cfg(true,next);
+    if(id!==seq||!active)return;
+    const changed=next?.scope!==selection?.scope;
+    selection=next;if(changed)details={};
+    await boot(true);
+   }finally{starting=false}
+ }
+ const valid=win=>active&&!!frame&&frame.contentWindow===win&&!selection?.paused;
+ window.teamStudy=Object.freeze({
+   login,logout(){active=false;stop();selection=null;details={};note()},
+   status:async()=>status(),
+   pick:dir=>change('pick',dir),pause:()=>change('pause'),resume:()=>change('resume'),forget:()=>change('forget'),
+   context(win){
+     if(!valid(win))return null;
+     const id=seq;
+     return {dir:selection.dir,scope:selection.scope,node,
+       current:()=>seq===id&&valid(win),
+       report:s=>{if(seq===id&&valid(win)){clearTimeout(retry);note(s)}},
+       failed:phase=>{if(seq===id&&valid(win))setTimeout(()=>{if(seq===id)unavailable(phase)},0)}
+     };
+   },
+   reference:async rel=>frame?.contentWindow?.studyAccess?.reference(rel)||null,
+   linked:async (k,t)=>frame?.contentWindow?.studyAccess?.linked(k,t)||null
+ });
+})();
+</script>
+<script>
 'use strict';
 /* 롱폼은 실제 작업 순서대로: 컷편집 → 자막 올리기(자막 타이밍) → 효과자막 → 맞춤법 → 소제목·구간 → 하이라이트 */
 const GROUPS = [['롱폼 (작업 순서)', [['cut', '컷편집'], ['subtime', '자막 타이밍'], ['fx', '효과자막'], ['spell', '맞춤법 검사'], ['subtitle', '소제목·구간'], ['highlight', '하이라이트']], true],
-  ['쇼츠', [['plan', '기획쇼츠'], ['shorts', '쇼츠'], ['extract', '추출쇼츠']]], ['브이로그', [['vlog', '브이로그 컷편집']]], ['도구', [['fix', '수정사항 반영'], ['thumb', '썸네일 캡쳐'], ['nukki', '누끼 따기'], ['fonts', '글꼴 점검']]], ['', [['stats', '학습 현황'], ['usage', '사용 현황'], ['smoke', '흡연실'], ['omok', '오목'], ['tower', '회사 건물 쌓기'], ['defense', '강아지 풍선 막기'], ['calc', '계산기']]]];
+  ['쇼츠', [['plan', '기획쇼츠'], ['shorts', '쇼츠'], ['extract', '추출쇼츠']]], ['브이로그', [['vlog', '브이로그 컷편집']]], ['도구', [['fix', '수정사항 반영'], ['thumb', '썸네일 캡쳐'], ['nukki', '누끼 따기'], ['fonts', '글꼴 점검'], ['auto', '자동 완편 (시험)']]], ['', [['stats', '학습 현황'], ['usage', '사용 현황'], ['smoke', '흡연실'], ['omok', '오목'], ['tower', '회사 건물 쌓기'], ['defense', '강아지 풍선 막기'], ['calc', '계산기']]]];
 const TOOLS = GROUPS.flatMap(g => g[1]);
 const toneOf = id => GROUPS[0][1].some(t => t[0] === id) ? 'long' : GROUPS[1][1].some(t => t[0] === id) ? 'shorts' : 'tools'; // 묶음별 포인트 색
 const nav = document.querySelector('nav'), main = document.getElementById('main'), top_ = document.getElementById('top'), frames = {}, $ = id => document.getElementById(id);
@@ -261,6 +392,7 @@ document.querySelectorAll('dialog [data-close]').forEach(b => b.onclick = () => 
 $('tab-usage').hidden = true; // 주인 확인(loadOwner) 뒤에만 보인다
 $('tab-smoke').hidden = true; // 흡연실은 위쪽 🚬 버튼으로 연다
 $('tab-omok').hidden = true; // 오목은 위쪽 ⚫ 버튼으로 연다
+$('tab-auto').hidden = true; $('tab-auto').classList.add('adminOnly'); // 자동 완편(시험): 다듬는 동안 관리자에게만
 $('tab-tower').hidden = true; // 건물 쌓기는 위쪽 🏢 버튼으로 연다
 $('towerBtn').onclick = () => open('tower');
 // 게임 메뉴: 하나 고르거나 바깥을 누르면 닫는다
@@ -753,7 +885,7 @@ function onFrameLoad(id) {
 }
 
 /* ================= 버전 · 업데이트 알림 · 학습 폴더 (예전 프로그램 틀에는 없을 수 있다) ================= */
-const VER_LABEL = 'ver.1214.217'; // 배포할 때 publish-update.js 가 "ver.월일.번호"로 채운다
+const VER_LABEL = 'ver.1215.226'; // 배포할 때 publish-update.js 가 "ver.월일.번호"로 채운다
 const ver = $('ver');
 if (window.appUpdate) {
   appUpdate.info().then(i => { ver.textContent = VER_LABEL.endsWith('.' + i.n) ? VER_LABEL : 'ver.' + i.n; }).catch(() => {});
@@ -889,7 +1021,9 @@ $('lgForm').onsubmit = async e => {
 $('lgRetry').onclick = async () => { $('lgErr').textContent = '연결하는 중…'; try { await loadUsers(); } catch {} showLogin(auth.shared ? '' : '아직 공유 폴더에 연결되지 않았습니다.'); };
 $('lgPick').onclick = () => learnApi.pick().then(c => c && $('lgRetry').onclick()).catch(() => {});
 async function signedIn(u, auto) {
-  auth.me = u; window.__me = u.name; $('login').hidden = true; ls.set('hub-lastuser', u.name);
+  auth.me = u; window.__me = u.name;
+  (window.timelineApi||window.teamStudy)?.login().catch(()=>{});
+  $('login').hidden = true; ls.set('hub-lastuser', u.name);
   if (!auto) { sessClear(); try { sessionStorage.setItem('hub-session', JSON.stringify({ name: u.name })); } catch {} }
   drawMe(); applyRole(); drawKakao(); logSession('in'); await loadOwner(); await loadPrefs();
 }
@@ -945,7 +1079,7 @@ $('mePw').onclick = async () => {
   if ($('meNew').value.length < 4) return meSay('새 비밀번호는 4자 이상으로 해 주세요.');
   auth.me = await saveUser(Object.assign({}, u, await newPw($('meNew').value))); $('meOld').value = $('meNew').value = ''; meSay('비밀번호를 바꿨습니다.');
 };
-$('meOut').onclick = () => { logSession('out'); sessClear(); auth.me = null; window.__me = null; $('setDlg').close(); drawMe(); showLogin('로그아웃했습니다.'); };
+$('meOut').onclick = () => { logSession('out'); (window.timelineApi||window.teamStudy)?.logout()?.catch?.(()=>{}); sessClear(); auth.me = null; window.__me = null; $('setDlg').close(); drawMe(); showLogin('로그아웃했습니다.'); };
 /* 사람 관리 (관리자): 추가 · 권한 바꾸기 · 비밀번호 초기화 · 사용 중지. 마지막 관리자는 내리거나 멈출 수 없다 */
 async function drawPeople() {
   if ($('sPeople').hidden) return; await loadUsers().catch(() => {}); const tb = $('uList'); tb.textContent = '';

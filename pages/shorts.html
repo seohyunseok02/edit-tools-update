@@ -1137,7 +1137,7 @@ function analyzeTemplateSeq(Tp, seq) {
       name = nm; slots = { main: ph[0] }; return true;
     })()) { /* 위에서 name, slots 를 정했다 */ }
     else {
-      // 견본 자리에 실제 문구를 채워 둔 템플릿(예: 서울그린치과 "심플 1", "일반 1"): 꺼 둔 이름 레이어 + 보이는 글자 1~2줄. 두 줄이면 짧은 쪽이 첨자, 긴 쪽이 본문.
+      // 견본 자리에 실제 문구를 채워 둔 템플릿(예: 어떤 업체의 "심플 1", "일반 1"): 꺼 둔 이름 레이어 + 보이는 글자 1~2줄. 두 줄이면 짧은 쪽이 첨자, 긴 쪽이 본문.
       const ni = ls.findIndex((t, i) => c.layers[i].off && /[가-힣A-Za-z]/.test(t)), vis = ls.map((t, i) => i).filter(i => i !== ni && ls[i] && !c.layers[i].off && c.layers[i].param);
       if (ni < 0 || !vis.length || vis.length > 2 || c.end - c.start > 8 * TICKS || /들어갑니다|들어가는|담을 수/.test(ls[ni]) || /말풍선|상대방|말자막|게스트|이름|직업|CTA|엔딩|카카오|채널|밑줄|넘버링|사진|출처|소제목|요청|제목|로고|logo|가이드|guide|메모|참고/i.test(ls[ni])) continue;
       const mi = vis.length === 2 && [...ls[vis[0]]].length > [...ls[vis[1]]].length ? vis[0] : vis[vis.length - 1];
@@ -1167,7 +1167,7 @@ function analyzeTemplateSeq(Tp, seq) {
     const hint = ls[mi].replace(/[“”"]/g, '').replace(/\s*자막.*$/, '').trim(), name = ni >= 0 ? ls[ni] : hint && [...hint].length <= 14 ? hint : '한 줄 ' + (++guess); used.add(c.id); // 이름이 없으면 견본 문구(예: "어필포인트 자막입니다" → "어필포인트")를 이름으로
     designs.push({ name, base: name, nameLayer: ni, clips: [{ clip: c, offset: 0, slots }], dur: c.end - c.start, two: false, font: c.layers[mi].font, guessed: true, sfx: A.filter(a => a.start >= c.start - 0.05 * TICKS && a.start < c.end).map(a => ({ clip: a, offset: Math.max(0, a.start - c.start), name: a.name })) });
   }
-  // 이름표는 "일반 1"로 같고 견본 문구만 "공중형 자막"인 디자인(화면 위쪽에 뜨는 것, 디렉터의원)은 이름에 표시해 둔다. 안 그러면 번호 형제로 보여 고르게 돌려 쓰다가 자막이 공중에 뜬다.
+  // 이름표는 "일반 1"로 같고 견본 문구만 "공중형 자막"인 디자인(화면 위쪽에 뜨는 것)은 이름에 표시해 둔다. 안 그러면 번호 형제로 보여 고르게 돌려 쓰다가 자막이 공중에 뜬다.
   for (const d of designs) { const c0 = d.clips[0]; if (!/공중/.test(d.name) && c0.clip.layers.some(L => /공중형/.test(oneLine(L.text)))) d.name = d.name + ' (공중형)'; }
   const count = {}; for (const d of designs) count[d.name] = (count[d.name] || 0) + 1;
   const seen = {}; for (const d of designs) if (count[d.name] > 1) { seen[d.name] = (seen[d.name] || 0) + 1; d.name = d.name + ' ' + seen[d.name]; }
@@ -1319,6 +1319,8 @@ function buildFx(M, Tp, an, cat, items, opt) {
   const list = items.map(x => ({ ...x, t0: snap(toCut(x.t0)), t1: snap(toCut(x.t1)) })).filter(x => x.t1 - x.t0 >= fr * 5).sort((a, b) => a.t0 - b.t0);
   for (let i = 0; i + 1 < list.length; i++) if (list[i].t1 > list[i + 1].t0) list[i].t1 = list[i + 1].t0;
   const bump = opt.bump == null ? 10 : +opt.bump, bumped = new Set(), hideSpans = []; let n = 0, muted = 0;
+  // opt.zoom = { first, step, max } (자동 완편): 클립 전체 대신 효과자막이 떠 있는 동안만 키운다. 바로 이어지는 효과자막은 한 단계씩 더(+first, +first+step…), 끝나면 원래 크기
+  const zoom = opt.zoom || null, zwin = []; if (zoom) list.forEach((it, i) => { const lv = i && it.t0 - list[i - 1].t1 <= fr * 2 ? zwin[i - 1].lv + 1 : 0; zwin.push({ a: it.t0, b: it.t1, lv, d: Math.min(zoom.max || 30, zoom.first + zoom.step * lv) }); });
   for (const it of list) {
     const d = cat.designs.find(x => x.name === it.design) || cat.designs[0]; if (it.t1 - it.t0 < fr * 5) continue;
     if (d.two && !(it.main2 || '').trim()) { const sp = splitTwo(it.main); if (sp) [it.main, it.main2] = sp; } // 두 줄 디자인에 한 줄만 오면 첫 줄 클립만 들어가 반쪽이 된다
@@ -1350,8 +1352,21 @@ function buildFx(M, Tp, an, cat, items, opt) {
     hideSpans.push([it.t0, it.t1]);
     for (const c of an.captions) { const a = Math.max(c.start, it.t0), b = Math.min(c.end, it.t1); if (b - a >= (c.end - c.start) * 0.5) { muteClip(M, c.node); muted++; hideSpans.push([c.start, c.end]); } }
     // 효과자막이 떠 있는 컷은 영상을 조금 키운다
-    if (bump) for (const c of an.footage) { if (bumped.has(c.id)) continue; const a = Math.max(c.start, it.t0), b = Math.min(c.end, it.t1); if (b - a < (c.end - c.start) * 0.5) continue; const m = M.ensureMotion(c.node); if (m) { addToParam(m.scale, bump); bumped.add(c.id); } }
+    if (bump && !zoom) for (const c of an.footage) { if (bumped.has(c.id)) continue; const a = Math.max(c.start, it.t0), b = Math.min(c.end, it.t1); if (b - a < (c.end - c.start) * 0.5) continue; const m = M.ensureMotion(c.node); if (m) { addToParam(m.scale, bump); bumped.add(c.id); } }
     n++;
+  }
+  if (zoom && zwin.length) { // 카메라 클립을 효과자막 경계에서 나눠 그 조각만 키운다(원본 구간·싱크는 그대로, 컷편집의 나누기와 같은 계산). 이미 크기 키프레임이 있는 클립은 사람이 손본 것이라 건드리지 않는다
+    for (const ti of an.camTracks) { const t = tracks[ti], made = []; let touched = false;
+      for (const node of M.items(t)) { const c = M.info(node), ws = zwin.filter(w => w.a < c.end && w.b > c.start), m0 = M.motionOf(node);
+        if (!ws.length || c.kind !== 'video' || m0 && m0.scale && ch(m0.scale, 'Keyframes')) { made.push(node); continue; }
+        const cl = M.clipEl(node).clip, outN = cl && cl.getElementsByTagName('OutPoint')[0]; let rate = outN && c.end > c.start ? (+outN.textContent - c.inPoint) / (c.end - c.start) : 1; if (!(rate > 0.05 && rate < 20)) rate = 1;
+        const cutsAt = [...new Set([c.start, c.end, ...ws.flatMap(w => [w.a, w.b]).filter(x => x > c.start + fr * 0.5 && x < c.end - fr * 0.5)])].sort((a, b) => a - b);
+        for (let k = 0; k + 1 < cutsAt.length; k++) { const a = cutsAt[k], b = cutsAt[k + 1], w = ws.find(w => a >= w.a && b <= w.b), n2 = M.cloneClip(node), i0 = Math.round(c.inPoint + (a - c.start) * rate); M.setTimes(n2, a, b, i0);
+          if (Math.abs(rate - 1) > 1e-6) { const o = M.clipEl(n2).clip.getElementsByTagName('OutPoint')[0]; if (o) o.textContent = String(Math.round(i0 + (b - a) * rate)); }
+          if (w) { const m = M.ensureMotion(n2); if (m) { addToParam(m.scale, w.d); bumped.add(c.id + ':' + k); } } made.push(n2); }
+        removeFromTrack(M, t, node); touched = true; }
+      if (touched) { for (const node of M.items(t)) removeFromTrack(M, t, node); M.addToTrack(t, made.sort((x, y) => M.info(x).start - M.info(y).start)); } }
+    const seen = new Set(); for (const e of M.root.querySelectorAll('[BinaryHash]')) { if (!e.textContent.trim()) continue; const h = e.getAttribute('BinaryHash'); if (seen.has(h)) e.textContent = ''; else seen.add(h); }
   }
   sfxPlan.sort((a, b) => a.st - b.st); let endA = 0, endB = 0, lastA = null;
   for (const p of sfxPlan) {
@@ -1494,11 +1509,12 @@ function buildHighlight(P, an, plan, opt) {
   for (const r of plan) { const a = Math.min(r.t0, r.t1), b = Math.max(r.t0, r.t1), len = snap(b - a); if (len < fr * 5) continue; segs.push({ a, b, d: cur, len }); cur += len; }
   if (!segs.length) throw new Error('조각이 비어 있습니다');
   const total = cur, shift = snap(total + (+opt.gapSec || 0) * TICKS), long = (+opt.skipLongSec || 0) * TICKS;
-  const tracks = an.seq.vtracks.map(t => ({ t, audio: false })).concat(an.seq.atracks.map(t => ({ t, audio: true }))); let nV = 0, nA = 0, skipped = 0;
+  const tracks = an.seq.vtracks.map(t => ({ t, audio: false })).concat(an.seq.atracks.map(t => ({ t, audio: true }))); let nV = 0, nA = 0, skipped = 0, skipped2 = 0;
   const made = tracks.map(({ t, audio }) => {
     const out = [];
     for (const node of P.items(t)) {
       const c = P.info(node); if (!segs.some(g => c.start < g.b && c.end > g.a)) continue;
+      if (opt.skipIds && opt.skipIds.has(node.getAttribute('ObjectID'))) { skipped2++; continue; } // 자동 완편: 본편 소제목·전환(소제목 단계가 넣은 것)은 하이라이트에 복사하지 않는다
       if (audio && long && c.end - c.start >= long) { skipped++; continue; }
       // 속도를 바꾼 클립(예: 102%)은 소스 시간이 타임라인 시간과 다르게 흐르므로, 그 클립 자신의 비율로 시작점을 옮긴다
       const cl = P.clipEl(node).clip, outN = cl && cl.getElementsByTagName('OutPoint')[0]; let rate = outN && c.end > c.start ? (+outN.textContent - c.inPoint) / (c.end - c.start) : 1; if (!(rate > 0.05 && rate < 20)) rate = 1;
@@ -1515,9 +1531,55 @@ function buildHighlight(P, an, plan, opt) {
   tracks.forEach(({ t }) => shiftTrack(P, t, shift));
   tracks.forEach(({ t }, i) => P.addToTrack(t, made[i]));
   if (skipped) log.push(`1분이 넘는 긴 소리 클립 ${skipped}개(배경음악으로 보임)는 하이라이트에 넣지 않았습니다. 하이라이트용 음악은 따로 깔아 주세요.`);
+  if (skipped2) log.push(`본편 소제목·전환 ${skipped2}개는 하이라이트에 넣지 않았습니다.`);
   return { segs: segs.map(g => ({ start: g.d, end: g.d + g.len })), total, shift, video: nV, audio: nA, log };
 }
 
+/* ================= 업체 구성 요소 (자동 완편) =================
+   디자인 프로젝트의 템플릿 시퀀스에 놓인 소재를 이름과 위치로 찾는다: @preview(예고 그래픽)·@intro(인트로 영상+소리)·@namebar(네임바)·LOGO(로고)·@ending(엔딩),
+   음악은 시작 위치로 — 예고와 같이 시작 = 예고 음악, 네임바·로고와 같이 시작 = 본편 음악, 엔딩과 같이 시작 = 엔딩 음악. 없는 것은 넣지 않고 missing 에 남긴다 */
+function brandKit(Tp) {
+  const pick = re => { for (const s of Tp.seqs()) for (const t of s.vtracks) for (const n of Tp.items(t)) { const c = Tp.info(n); if (re.test(c.name || '')) return { c, n, seq: s }; } return null; };
+  const k = { preview: pick(/^@?preview/i), intro: pick(/^@?intro/i), namebar: pick(/^@?namebar/i), logo: pick(/logo/i), ending: pick(/^@?ending/i) };
+  const seq = (k.intro || k.logo || k.preview || k.ending || {}).seq, fr = seq ? seq.frame : 0, aud = [];
+  if (seq) for (const t of seq.atracks) for (const n of Tp.items(t)) aud.push({ c: Tp.info(n), n });
+  const near = (x, notName) => x && aud.filter(a => Math.abs(a.c.start - x.c.start) < fr && a.c.name !== notName && a.c.name !== x.c.name).sort((a, b) => (b.c.end - b.c.start) - (a.c.end - a.c.start))[0] || null;
+  k.introA = k.intro && aud.find(a => a.c.name === k.intro.c.name && Math.abs(a.c.start - k.intro.c.start) < fr) || null;
+  k.previewMusic = near(k.preview); k.bodyMusic = near(k.logo) || near(k.namebar); k.endMusic = near(k.ending);
+  return k;
+}
+/* an: 하이라이트까지 넣은 본편 분석. opt.hlEnd = 하이라이트가 끝나는 곳(틱, 없으면 0). 인트로 길이만큼 본편 전체를 뒤로 민다 */
+function buildBrand(P, an, Tp, opt) {
+  opt = opt || {}; const k = brandKit(Tp), seq = an.seq, fr = seq.frame, snap = t => Math.round(t / fr) * fr, log = [], warn = [], missing = [], placed = [], H = snap(opt.hlEnd || 0);
+  const names = { preview: '예고 그래픽', previewMusic: '예고 음악', intro: '인트로', namebar: '네임바', logo: '로고', bodyMusic: '본편 음악', ending: '엔딩', endMusic: '엔딩 음악' };
+  for (const x in names) if (!k[x]) missing.push(names[x]);
+  const allT = seq.vtracks.concat(seq.atracks), len = x => x.c.end - x.c.start;
+  // ① 인트로 자리: 하이라이트 뒤의 모든 클립을 인트로 길이만큼 뒤로
+  const I = k.intro ? snap(len(k.intro)) : 0;
+  if (I) for (const t of allT) for (const n of trackNodes(P, t)) { const it = itemTimes(n); if (it && it.s >= H - fr / 2) setItemTimes(P, it, it.s + I, it.e + I); }
+  const body0 = H + I; let bodyEnd = 0; for (const t of allT) for (const n of trackNodes(P, t)) { const it = itemTimes(n); if (it && it.s >= body0 - fr / 2) bodyEnd = Math.max(bodyEnd, it.e); } bodyEnd = snap(bodyEnd);
+  // 놓을 트랙: 그 시간에 비어 있는 트랙(위에서부터). 로고는 전환보다 아래
+  const busy = (t, a, b) => trackNodes(P, t).some(n => { const it = itemTimes(n); return it && it.s < b && it.e > a; });
+  const vt = seq.vtracks.slice(), cams = new Set(an.camTracks), transIdx = vt.findIndex(t => trackNodes(P, t).some(n => /transition/i.test(P.info(n).name || '')));
+  const freeV = (a, b, below) => { if (below >= 0) { for (let i = below - 1; i > Math.max(...cams, an.capTrack); i--) if (!busy(vt[i], a, b)) return vt[i];
+      const t = addVideoTrack(P, seq.node), old = vt[below], ns = trackNodes(P, old); for (const n of ns) removeFromTrack(P, old, n); P.addToTrack(t, ns); vt.push(t); log.push('전환을 새 맨 위 트랙으로 올리고 그 아래에 로고를 놓았습니다.'); return old; } /* 로고는 전환 아래 */ for (let i = (below >= 0 ? below : vt.length) - 1; i > Math.max(...cams, an.capTrack); i--) if (!busy(vt[i], a, b)) return vt[i]; const t = addVideoTrack(P, seq.node); vt.push(t); if (below >= 0) log.push('로고를 놓을 빈 트랙이 전환 아래에 없어 맨 위에 새 트랙을 만들었습니다. 로고가 전환 위로 보이는지 확인하세요.'); return t; };
+  const vIds = new Set(an.voice.map(c => c.id)), isVoiceT = t => trackNodes(P, t).some(n => vIds.has(n.getAttribute('ObjectID')));
+  const freeA = (a, b) => seq.atracks.filter(t => !isVoiceT(t)).find(t => !busy(t, a, b)) || null; // 목소리 트랙에는 음악·인트로 소리를 놓지 않는다
+  // 템플릿 클립을 [a, b)에 놓는다. 소스가 짧으면 템플릿에서 쓰던 구간을 이어 붙인다(반복 횟수는 log 에)
+  const put = (x, a, b, track, what) => {
+    if (!x || b - a < fr || !track) return 0; const sp = spare(Tp, x.n), L = x.c.kind === 'image' ? Infinity : snap(len(x) + (sp.tail || 0)); let s = a, n = 0; // 그림(로고)은 한 조각으로, 영상·음악은 원본이 남아 있는 만큼 한 조각으로
+    while (s < b - fr / 2) { const e = Math.min(b, s + L), c = P.importClip(Tp, x.n), endPart = n > 0 && x.c.kind === 'video' && e - s < L; // 이어 붙인 마지막 짧은 조각은 영상 끝부분(닫히는 애니메이션)으로
+      P.setTimes(c, s, e, endPart ? x.c.inPoint + (L - (e - s)) : x.c.inPoint); P.addToTrack(track, [c]); s = e; n++; }
+    placed.push(`${what} ${n > 1 ? n + '조각 ' : ''}[${Math.round(a / fr)}~${Math.round(b / fr)}f]`); if (n > 1) warn.push(`${what}: 원본 길이(${Math.round(L / fr)}f)보다 길어 ${n}번 이어 붙였습니다. 이음새를 확인하세요.`); return n;
+  };
+  if (H > 0) { put(k.preview, 0, H, freeV(0, H), '예고 그래픽'); const at = freeA(0, H); if (k.previewMusic && !at) missing.push('예고 음악(빈 오디오 트랙 없음)'); else put(k.previewMusic, 0, H, at, '예고 음악'); }
+  if (k.intro) { put(k.intro, H, body0, freeV(H, body0), '인트로'); if (k.introA) { const at = freeA(H, body0); if (at) put(k.introA, H, body0, at, '인트로 소리'); else missing.push('인트로 소리(빈 오디오 트랙 없음)'); } }
+  if (k.namebar) put(k.namebar, body0, body0 + snap(len(k.namebar)), freeV(body0, body0 + len(k.namebar)), '네임바');
+  if (k.logo && bodyEnd > body0) put(k.logo, body0, bodyEnd, freeV(body0, bodyEnd, transIdx), '로고'); // 로고는 길게 늘이는 그림이라 한 조각
+  if (k.bodyMusic && bodyEnd > body0) { const at = freeA(body0, bodyEnd); if (at) put(k.bodyMusic, body0, bodyEnd, at, '본편 음악'); else missing.push('본편 음악(빈 오디오 트랙 없음)'); }
+  if (k.ending) { const e0 = bodyEnd, e1 = e0 + snap(len(k.ending)); put(k.ending, e0, e1, freeV(e0, e1), '엔딩'); if (k.endMusic) { const at = freeA(e0, e1); if (at) put(k.endMusic, e0, e0 + snap(len(k.endMusic)), at, '엔딩 음악'); else missing.push('엔딩 음악(빈 오디오 트랙 없음)'); } }
+  return { intro: I, body0, bodyEnd, placed, missing, log, warn };
+}
 /* ================= GPT 연결 (편집기 공통) =================
    OpenAI 호환 주소로 보낸다. 기본은 이 PC의 OmniRoute(ChatGPT 구독, 추가 요금 없음). 예전에 sk- API 키를 쓰던 PC는 OpenAI 주소를 그대로 쓴다.
    키를 기억하게 하면 연결 설정을 팀 공유 학습 폴더(aiconf)에 남기고, 키가 없는 PC는 그것을 받아 쓴다(OmniRoute PC의 127.0.0.1 은 그 PC 이름으로 바꾼다). */
@@ -1841,7 +1903,9 @@ function buildChapters(M, Tp, an, tpl, plan, opt) {
   if (!tpl.sub) log.push('템플릿에서 소제목 자막을 찾지 못해 소제목은 넣지 않았습니다.');
   if (!tpl.trans) log.push('템플릿에서 트랜지션(이름에 transition이 들어간 영상)을 찾지 못해 트랜지션은 넣지 않았습니다.');
   for (const t of seq.vtracks) for (const n of M.items(t)) { const c = M.info(n); if ((c.kind !== 'text' && isTransName(c.name)) || (c.kind === 'text' && c.layers.some(L => /소제목/.test(oneLine(L.text))))) { log.push('이 프로젝트에는 이미 소제목이나 트랜지션이 들어 있습니다. 그대로 두고 새로 더했으니 겹치는 것은 지워 주세요.'); break; } }
-  const starts = [...new Set(foot.map(c => c.start))].sort((a, b) => a - b), nearStart = t => { let best = null, d = 3 * TICKS; for (const x of starts) { const dd = Math.abs(x - t); if (dd < d) { d = dd; best = x; } } return best; };
+  // 진짜 컷만: 같은 트랙 앞 클립과 같은 원본이 이어지는 조각(확대 때문에 나눈 곳)은 주제 경계 후보가 아니다
+  const outOf = c => { const cl = M.clipEl(c.node).clip, o = cl && cl.getElementsByTagName('OutPoint')[0]; return o ? +o.textContent : null; }, cont = c => foot.some(p => p !== c && p.track === c.track && Math.abs(p.end - c.start) < fr / 2 && p.media === c.media && outOf(p) != null && Math.abs(outOf(p) - c.inPoint) < fr);
+  const starts = [...new Set(foot.filter(c => !cont(c)).map(c => c.start))].sort((a, b) => a - b), nearStart = t => { let best = null, d = 3 * TICKS; for (const x of starts) { const dd = Math.abs(x - t); if (dd < d) { d = dd; best = x; } } return best; };
   const secs = plan.filter(p => p && isFinite(p.t0)).slice().sort((a, b) => a.t0 - b.t0); if (!secs.length) throw new Error('구간이 비어 있습니다');
   const start0 = nearStart(secs[0].t0) ?? starts[0]; let end0 = Math.max(...foot.map(c => c.end));
   const B = []; for (let i = 1; i < secs.length; i++) { const S = nearStart(secs[i].t0); if (S == null) { log.push(`${i + 1}번째 구간 시작(${sec(secs[i].t0)}초) 근처에서 컷을 찾지 못해 그 경계는 건너뛰었습니다.`); continue; } if (S <= start0 || B.some(b => b.S === S)) continue; const ends = foot.filter(c => c.end <= S + fr && c.end > S - 3 * TICKS).map(c => c.end); B.push({ i, S, E: ends.length ? Math.max(...ends) : S, mute: !!secs[i].mute }); }
@@ -1858,8 +1922,8 @@ function buildChapters(M, Tp, an, tpl, plan, opt) {
       else if (it.e > b.S + fr / 2) { if (d) setItemTimes(M, it, it.s, it.e + d); }
       else if (canExt && Math.abs(it.e - b.E) < fr) prevs.push(n);
     }
-    for (const n of prevs) { if (b.mute && isAudio(n)) continue; const it = itemTimes(n), sp = spare(M, n), want = b.C - it.e, got = flo(Math.min(want, sp.tail)); if (got < want - fr) short++; if (got > 0) setRated(M, n, it.s, it.e + got, sp.in, sp.rate); }
-    for (const n of nexts) { if (b.mute && isAudio(n)) continue; const it = itemTimes(n), sp = spare(M, n), want = it.s - b.C, got = flo(Math.min(want, sp.head)); if (got < want - fr) short++; if (got > 0) setRated(M, n, it.s - got, it.e, sp.in - got * sp.rate, sp.rate); }
+    for (const n of prevs) { if ((b.mute || opt.muteAll) && isAudio(n)) continue; const it = itemTimes(n), sp = spare(M, n), want = b.C - it.e, got = flo(Math.min(want, sp.tail)); if (got < want - fr) short++; if (got > 0) setRated(M, n, it.s, it.e + got, sp.in, sp.rate); }
+    for (const n of nexts) { if ((b.mute || opt.muteAll) && isAudio(n)) continue; const it = itemTimes(n), sp = spare(M, n), want = it.s - b.C, got = flo(Math.min(want, sp.head)); if (got < want - fr) short++; if (got > 0) setRated(M, n, it.s - got, it.e, sp.in - got * sp.rate, sp.rate); }
   }
   if (short) log.push(`원본 영상의 여유분이 모자라 ${short}개 클립은 정한 만큼 늘리지 못했습니다. 트랜지션 아래에 빈 화면이 없는지 확인해 주세요.`);
   let acc = 0; for (const b of B) { b.C += acc; acc += b.d || 0; } end0 += acc; // 앞 경계에서 밀린 만큼 뒤 경계도 밀렸다
@@ -1886,7 +1950,8 @@ function buildChapters(M, Tp, an, tpl, plan, opt) {
   if (tpl.trans && B.length) {
     const tv = tpl.trans, vl = [], aPlan = [];
     for (const b of B) {
-      const s0 = snap(b.C - lead); for (const p of tv.parts || [{ clip: tv.v, offset: 0 }]) { const n = M.importClip(Tp, p.clip.node); M.setTimes(n, snap(s0 + p.offset), snap(s0 + p.offset) + (p.clip.end - p.clip.start), p.clip.inPoint); vl.push(n); } nTr++;
+      // opt.center: 전환이 화면을 가장 많이 가리는 순간(시작에서 초)을 말 사이 한가운데에
+      const s0 = snap(b.C - (opt.center != null ? sec2(opt.center) : lead)); for (const p of tv.parts || [{ clip: tv.v, offset: 0 }]) { const n = M.importClip(Tp, p.clip.node); M.setTimes(n, snap(s0 + p.offset), snap(s0 + p.offset) + (p.clip.end - p.clip.start), p.clip.inPoint); vl.push(n); } nTr++;
       for (const x of tv.a) aPlan.push({ clip: x.clip, s: snap(s0 + x.offset), e: snap(s0 + x.offset) + (x.clip.end - x.clip.start) });
     }
     M.addToTrack(top.shift(), vl);
@@ -2237,7 +2302,7 @@ function relinkFonts(P, map) {
   }
   return { layers, skipped, count };
 }
-const Engine = { __pts: (S, n, W, H) => { const g = gfxOf(S, n); return g.layers.map(L => { const q = xyOf(L.pos); return gfxFwd(g, q[0], q[1], W, H); }); }, TICKS, relinkFonts, hubGpt, cutCompare, splitTwo,showGuide, ST, subtimeDiff, subtimeLearned, learnSubtimeFromProject, unzipEntry, cutTimes, runTiming, parseCaptionXml, parseVrew, energyEnvelope, estimateOffset, alignEojeol, ruleSegments, checkSegments, timeSegments, writeCaptionXml, srtOf, tcOf, analyzeChapterTpl, readTransStyle, buildChapters, Proj, analyzeMid, analyzeShorts, transcript, buildShort, addMarker, addVideoTrack, layerTexts, baseName, sec, fbText, spokenLines, hookLen, analyzeTemplate, learnStyle, mergeStyles, buildFx, lcsAlign, analyzeExtractTpl, buildExtract, foreignMedia, guessTplFolder, cleanFolder, fixMediaPaths, buildHighlight, fxRules, fxRuleCheck, fxRuleApply, capTrim, unitFix, capFixPrompt, capApplyFix, capXml, gptUrl, gptSetup, buildCut, CUT_STRENGTH, cutVoices, cutUnits, cutRules, cutKeep, cutBoundaries, docxText, readTranscript, layerX };
+const Engine = { __pts: (S, n, W, H) => { const g = gfxOf(S, n); return g.layers.map(L => { const q = xyOf(L.pos); return gfxFwd(g, q[0], q[1], W, H); }); }, TICKS, relinkFonts, hubGpt, cutCompare, splitTwo,showGuide, ST, subtimeDiff, subtimeLearned, learnSubtimeFromProject, unzipEntry, cutTimes, runTiming, parseCaptionXml, parseVrew, energyEnvelope, estimateOffset, alignEojeol, ruleSegments, checkSegments, timeSegments, writeCaptionXml, srtOf, tcOf, analyzeChapterTpl, readTransStyle, buildChapters, Proj, analyzeMid, analyzeShorts, transcript, buildShort, addMarker, addVideoTrack, layerTexts, baseName, sec, fbText, spokenLines, hookLen, analyzeTemplate, learnStyle, mergeStyles, buildFx, lcsAlign, analyzeExtractTpl, buildExtract, foreignMedia, guessTplFolder, cleanFolder, fixMediaPaths, buildHighlight, buildBrand, brandKit, fxRules, fxRuleCheck, fxRuleApply, capTrim, unitFix, capFixPrompt, capApplyFix, capXml, gptUrl, gptSetup, buildCut, CUT_STRENGTH, cutVoices, cutUnits, cutRules, cutKeep, cutBoundaries, docxText, readTranscript, layerX };
 if (typeof window !== 'undefined') window.Engine = Engine;
 
 /* ---------- GPT 기다림 표시 (모든 편집기 공통) ----------
