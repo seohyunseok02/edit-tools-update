@@ -325,8 +325,9 @@ iframe.hidden{position:absolute;left:-6000px;top:0;width:1100px;height:900px;bor
   <div id="autoStudyInfo" class="note" style="margin-bottom:6px" role="status">자동 학습 확인 중</div>
   <label><input id="learnCuts" type="checkbox" checked> 업체별 누적 학습 적용</label>
   <div class="note" style="white-space:pre-wrap;margin:6px 0" id="historyNote"></div>
+  <details class="note"><summary>자동 검수 기준</summary>새 구성에서는 문답이 끝난 뒤에만 전환하고, 컷이 맞지 않으면 소제목만 바꿉니다. 나열은 유지하고 중복 강조와 불확실한 자료화면은 덜어 냅니다.<br>맞춤법 편집기의 업체 표기 칸에는 한 줄에 하나씩 ‘잘못된 표기 → 올바른 표기’를 적으세요. 확실한 오탈자만 바꾸고 수치·조건·부정 표현과 불확실한 표기는 실행 기록에 완성 시퀀스 시각으로 표시합니다.</details>
   <details style="margin-top:6px"><summary>팀 통계</summary>
-   <div class="note">학습 현황에서 자동 학습을 관리합니다. 이 체크는 새 편집에 누적 통계를 적용할지 정합니다. 팀 통계는 공유된 완성본 회차이며 개별 수정 기록은 실행 기록에서 확인하세요. 아래는 기존 통계 파일을 가져오거나 내장 통계를 공유하는 기능입니다.</div>
+   <div class="note">학습 현황에서 자동 학습을 관리합니다. 이 체크는 새 편집에 누적 통계와 업체별 표기 기록을 적용할지 정합니다. 팀 통계는 공유된 완성본 회차이며 개별 수정 기록은 실행 기록에서 확인하세요. 아래는 기존 통계 파일을 가져오거나 내장 통계를 공유하는 기능입니다.</div>
    <div class="actions"><label>통계 파일 합치기 <input type="file" id="packetFiles" multiple accept=".json" style="max-width:200px"></label>
     <button type="button" id="pullHistory">공유 통계 받기</button>
     <button type="button" id="shareHistory">내장 통계 공유</button>
@@ -2743,6 +2744,161 @@ Engine.fxContext = (() => {
   return {groups,arrange,inline,parts,prompt,selector,role,intent,norm,segs:splitSegs,catalog:analyzeTemplateSeq,hideSmall,spokenWords};
 })();
 /* FX_CONTEXT_END */
+/* FX_TEXT_BEGIN — 생성된 강조 문구 전용. 기본자막, 직접 편집한 클립, 질문·인용은 보존한다. */
+Engine.fxText=(()=>{
+  'use strict';
+  const prompt=[
+    '효과자막 문구는 대사를 전사하지 말고 핵심을 한눈에 읽히는 명사구나 짧은 구로 요약한다. 공백 포함 16자 안팎을 우선한다. 작은 표제는 독립적인 말머리로 쓰고 조사만 남기거나 같은 말을 반복하지 않는다.',
+    '평서문·권유문을 ~입니다, ~합니다, ~이에요, ~예요, ~에요, ~있어요, ~없어요, ~해요, ~죠, ~거든요, ~세요 등으로 마치지 않는다. 어미만 자르거나 전부 ~함으로 바꾸지 말고 문장을 다시 구성한다. 실제 질문과 환자 등 발언을 그대로 옮긴 인용은 말투를 살린다. 인용은 따옴표로 표시하고 평서문에 임의로 물음표나 따옴표를 붙이지 않는다.',
+    '예시: 처음보다 어렵습니다 → 처음보다 높은 난도 / 사람마다 달라요 → 개인차 / 더 빨리 손상될 수 있어요 → 더 빠른 손상 가능성 / 영구적인 치료는 아닙니다 → 영구적인 치료는 아님 / 밝은 곳에서 색을 확인해 보세요 → 밝은 곳에서 색 확인하기.',
+    '조건·수치·범위·부정·가능성·빈도·비교 대상을 남긴다. 가능하다는 말과 의무를 구별한다. 치료 효과를 보장하거나 의료 주장을 강화하지 않는다. 답변은 질문과 구분하여 요약한다. 반환 직전에 본문과 표제 끝맺음을 다시 검사한다.'
+  ].join('\n');
+  const plain=s=>String(s??'').replace(/\|/g,'').replace(/\s+/g,' ').trim();
+  const strip=s=>plain(s).replace(/[.!~…。，,！\s]+$/,'').trim();
+  const exception=(t,o={})=>!!(o.keep||o.vlog||o.quoted||o.question||/[?？]/.test(t)||/^(?:[“"'‘「『]).+[”"’'」』][.!…~]*$/.test(t)||
+    /(?:인가요|할까요|일까요|을까요|될까요|맞나요|되나요|뭘까요|뭔가요|얼마예요|얼마인가요|습니까|입니까|아닌가요|어때요|을지요|있나요|없나요|했나요|하나요|했을까요)$/.test(strip(t)));
+  function sentence(s){
+    const t=strip(s);
+    // '치료 필요', '가장 중요' 같은 명사구는 종결형으로 오인하지 않는다.
+    if(!t||/(?:필요|중요|주요|수요|개요|소요|강요|동요|요요)$/.test(t))return false;
+    return /(?:[가-힣]니다|[가-힣]죠|[가-힣]요|[합봅]시다|[가-힣]십시오|합니다만|입니다만)$/.test(t);
+  }
+  // 먼저 긴 구문과 부정·조건·가능성을 처리한다. 문맥이 모호한 종결은 그대로 검수에 남긴다.
+  const rules=[
+    [/^(.+?)(?:을|를)\s*보장할\s*(?:수(?:는|가|도)?|순)\s*없(?:습니다|어요|죠)$/,'$1 보장 불가'],
+    [/^(.+?)라고\s*단정할\s*수(?:는|가)?\s*없(?:습니다|어요|죠)$/,'$1라고 단정 불가'],
+    [/^(.+?[이가])\s*필요할\s*수도\s*있(?:어요|습니다|죠|거든요)$/,'$1 필요할 수도'],
+    [/^직접\s*확인해야\s*(.+?)(?:을|를)\s*알\s*수\s*있(?:어요|습니다|죠)$/,'직접 확인해야 알 수 있는 $1'],
+    [/^더\s*빨리\s*손상될\s*수\s*있(?:어요|습니다|죠)$/,'더 빠른 손상 가능성'],
+    [/^(.+?)\s*손상될\s*수\s*있(?:어요|습니다|죠)$/,'$1 손상될 가능성'],
+    [/^(.+?)\s*줄어들\s*수\s*있(?:어요|습니다|죠)$/,'$1 줄어들 가능성'],
+    [/^(.+?)\s*수도\s*있(?:습니다|어요|죠|고요|거든요|잖아요|는데요)$/,'$1 수도 있음'],
+    [/^(.+?)\s*수도\s*없(?:습니다|어요|죠|고요|거든요|잖아요|는데요)$/,'$1 수도 없음'],
+    [/^(.+?)\s*수도\s*있(?:는\s*거죠|다는\s*거예요|는\s*겁니다)$/,'$1 수도 있음'],
+    [/^(.+?)\s*수(?:는|가)?\s*없(?:습니다|어요|죠|거든요|잖아요|는데요)$/,'$1 수 없음'],
+    [/^(.+?)\s*순\s*없(?:습니다|어요|죠|거든요|잖아요|는데요)$/,'$1 수 없음'],
+    [/^(.+?)\s*수(?:가)?\s*있겠(?:습니다|죠|어요)$/,'$1 수도 있음'],
+    [/^(.+?)\s*수\s*있을\s*(?:겁니다|거예요|거에요)$/,'$1 수 있을 것으로 예상'],
+    [/^(.+?)\s*(?:건|것은)\s*아(?:닙니다|니에요|니예요|니죠|니거든요)$/,'$1 건 아님'],
+    [/아(?:닙니다|니에요|니예요|니죠|니거든요|니라고요|니잖아요)$/,'아님'],
+    [/않(?:습니다|아요|죠|거든요|는데요|고요|잖아요)$/,'않음'],
+    [/못(?:합니다|해요|하죠|하거든요)$/,'못함'],
+    [/안\s*되(?:겠죠|겠어요|겠습니다)$/,'안 될 듯'],
+    [/안\s*(?:됩니다|돼요|되죠|되거든요|되잖아요)$/,'안 됨'],
+    [/하지\s*마(?:세요|십시오)$/,'하지 않기'],
+    [/^(.*?)(판단|확인|점검|기억|관리|선택|치료|검사)[을를]\s*(?:하셔야|해야)\s*(?:합니다|해요|됩니다|돼요|하죠|되죠|하거든요)$/,'$1$2 필요'],
+    [/(?:하셔야|해야)\s*(?:합니다|해요|됩니다|돼요|하죠|되죠|하거든요)$/,'해야 함'],
+    [/(?:아야|어야)\s*하(?:죠|거든요)$/,t=>t.startsWith('아')?'아야 함':'어야 함'],
+    [/^(.+?)\s*수(?:가)?\s*있(?:습니다|어요|죠|거든요|고요|잖아요|는데요)$/,'$1 수 있음'],
+    [/^(.+?)\s*수(?:는)?\s*있(?:는\s*거죠|는\s*겁니다|는\s*거예요)$/,'$1 수 있음'],
+    [/^(?:처음|전|예전|이전|기존)보다\s*어(?:렵습니다|려워요|렵죠)$/,s=>s.split('보다')[0]+'보다 높은 난도'],
+    [/^(.+?)부터\s+아껴서\s+재단해야죠$/,'$1부터 아껴서 재단'],
+    [/^(.+?)\s+끝까지\s+함께(?:해요|하세요)$/,'$1 끝까지 함께'],
+    [/^(.+?)\s+메우고\s+다듬(?:어요|습니다|죠)$/,'$1 메우고 다듬기'],
+    [/^(.+?)(?:을|를)\s+붙(?:여요|입니다|이죠|이거든요)$/,'$1 부착'],
+    [/^(?:사람|개인)(?:에\s*따라|마다)\s*(?:달라요|다릅니다|다르죠|다르거든요|달라집니다|달라져요)$/,'개인차'],
+    [/^(.+?)(?:은|는|가|이)\s*(?:사람|개인)(?:에\s*따라|마다)\s*(?:달라요|다릅니다|다르죠|달라집니다|달라져요)$/,'사람마다 다른 $1'],
+    [/^(.+?에\s*따라)\s*(?:달라요|다릅니다|다르죠|다르거든요|달라집니다|달라져요)$/,'$1 차이'],
+    [/^(.+?)\s*분도\s*분명(?:히)?\s*계(?:세요|십니다|시죠)$/,'$1 분도 분명 있음'],
+    [/^(.+?)\s*가리고\s*웃었(?:어요|습니다|죠)$/,'$1 가리고 웃던 기억'],
+    [/^(\S+)도\s+(\S+)도\s+(\S+)도\s+변(?:해요|합니다|하죠)$/,'$1·$2·$3의 변화'],
+    [/^(.+?)(?:이|가)\s*드러(?:나요|납니다|나죠)$/,'$1 노출'],
+    [/^(.+?)(?:은|는)\s*계속\s*변(?:해요|합니다|하죠)$/,'계속 변하는 $1'],
+    [/^(.+?)(?:을|를)\s*함께\s*찾(?:아요|습니다|죠)$/,'$1 함께 찾기'],
+    [/^(.+?)(?:을|를)\s*(확인|점검|비교|선택|기록|준비|사용|정리|상담|관리|체크)(?:해\s*보세요|해\s*주세요|하세요|해요|합니다|하시기\s*바랍니다)$/,'$1 $2하기'],
+    [/^(.+?)\s*남겨\s*(?:주세요|주시고요|주십시오|주시면 됩니다)$/,'$1 남기기'],
+    [/^(.+?)\s*찍어\s*가세요$/,'$1 찍어 가기'],
+    [/시청해\s*주세요$/,'시청하기'],
+    [/^기억하세요$/,'기억할 점'],
+    [/^(.+?)\s*(지원|제공|보조)해\s*주(?:죠|십니다|거든요|고요)$/,'$1 $2'],
+    [/^(.+?)\s*먼저\s*봐요$/,'$1 먼저 확인'],
+    [/^(.+?)\s*(?:봅니다|보죠)$/,'$1 보기'],
+    [/^(.+?)\s*봐야\s*(?:되는\s*거예요|합니다|해요|하죠)$/,'$1 확인 필요'],
+    [/^(.+?)\s*드셔야\s*(?:합니다|해요|하죠)$/,'$1 드셔야 함'],
+    [/해\s*(?:보세요|주세요|주십시오|주시고요|주시길 바랍니다|주시기 바랍니다)$/,'하기'],
+    [/하(?:세요|십시오|시기 바랍니다|시길 바랍니다)$/,'하기'],
+    [/해\s*드릴게요$/,'하기'],
+    [/(?:하시면|하면)\s*(?:됩니다|돼요|되죠|되거든요)$/,'하면 됨'],
+    [/^(\S+(?:\s+\S+){0,4}?)(이라고|라고)\s*부릅니다$/,'$1$2 부름'],
+    [/^(.+?)(이라고|라고)\s*(?:합니다|해요|하죠)$/,'$1$2 함'],
+    [/(?:것|거)\s*같(?:습니다|아요|죠|거든요)$/,'것 같음'],
+    [/때문(?:입니다|이에요|이죠|인데요)$/,'때문'],
+    [/\s+(?:것|거)(?:입니다|예요|에요|이에요|이죠|죠|거든요|고요|잖아요|인데요)$/,' 것'],
+    [/\s+(?:겁니다|거죠|건데요|거고요)$/,' 것'],
+    [/아니고요$/,'아님'],
+    [/이기도\s*(?:합니다|해요|하죠)$/,'이기도 함'],
+    [/(?:하기도\s*합니다|하기도\s*해요|하기도\s*하죠)$/,'하기도 함'],
+    [/^(.+?)\s*경우(?:입니다|예요|에요|이에요|죠|거든요|잖아요)$/,'$1 경우'],
+    [/있겠(?:죠|습니다|어요)$/,'있을 듯'],
+    [/주기적으로\s*맞(?:습니다|아요|죠)$/,'주기적으로 맞음'],
+    [/^(.+?)\s*자주\s*듣(?:습니다|죠)$/,'$1 자주 듣는 말'],
+    [/^(.+?)(?:을|를)\s+많이\s*쓰(?:고요|죠|거든요)$/,'$1 자주 사용'],
+    [/^(.+?)\s*씁니다$/,'$1 사용'],
+    [/^(.+?)\s*받(?:습니다|아요|죠)$/,'$1 받음'],
+    [/되(?:어|고)\s*있(?:습니다|어요|죠|거든요|고요)$/,t=>t.startsWith('되어')?'되어 있음':'되고 있음'],
+    [/계(?:세요|십니다|시죠|시거든요)$/,'계심'],
+    [/있(?:습니다|어요|죠|거든요|고요|는데요|잖아요)$/,'있음'],
+    [/없(?:습니다|어요|죠|거든요|고요|는데요|잖아요)$/,'없음'],
+    [/많(?:습니다|아요|죠|거든요|고요|잖아요)$/,'많음'],
+    [/적(?:습니다|어요|죠|거든요|고요|잖아요)$/,'적음'],
+    [/중요(?:합니다|해요|하죠|하거든요|하잖아요|한데요)$/,'중요'],
+    [/필요(?:합니다|해요|하죠|하거든요|하잖아요|한데요)$/,'필요'],
+    [/가능(?:합니다|해요|하죠|하거든요|하잖아요)$/,'가능'],
+    [/다(?:릅니다|르죠|르거든요|르잖아요)$/,'다름'],
+    [/달라(?:요|집니다|져요|지죠)$/,'달라짐'],
+    [/(?:쉽습니다|쉬워요|쉽죠|쉽거든요)$/,'쉬움'],
+    [/(?:어렵습니다|어려워요|어렵죠|어렵거든요|어려운데요)$/,'어려움'],
+    [/줄어(?:듭니다|들어요|들죠)$/,'줄어듦'],
+    [/넉넉(?:합니다|해요|하죠)$/,'넉넉함'],
+    [/수월(?:합니다|해요|하죠|하거든요)$/,'수월함'],
+    [/적용(?:됩니다|돼요|되죠)$/,'적용'],
+    [/달라지(?:거든요|는데요)$/,'달라짐'],
+    [/했(?:어요|습니다|죠|거든요|잖아요)$/,'했음'],
+    [/되었(?:어요|습니다|죠|거든요)$/,'되었음'],
+    [/됐(?:어요|습니다|죠|거든요)$/,'됐음'],
+    [/(?:됩니다|돼요|되죠|되거든요|되잖아요)$/,'됨'],
+    [/^(.+?)\s+(치료|관리|확인|점검|파악|상담|선택|비교|사용|검사|정리|설명|기록|시작|진행|준비|적용|제거|진단|예방|결정|질문|권장|추천|시술)(?:합니다|해요|하죠)$/,'$1 $2'],
+    [/(?:합니다|해요|하죠|하거든요|하잖아요|하고요)$/,'함'],
+    [/(?:보입니다|보여요|보이죠)$/,'보임'],
+    [/(?:쓰입니다|쓰여요|쓰이죠)$/,'쓰임'],
+    [/립니다$/,'림'],
+    [/봅니다$/,'봄'],
+    [/줍니다$/,'줌'],
+    [/입니다$/, ''],
+    [/(?:이에요|예요|에요|이죠|이거든요|이고요|이잖아요)$/,'']
+  ];
+  function rewrite(source,opts={}) {
+    const base=String(source??''), src=plain(base), t=strip(src);
+    if(!src||exception(src,opts)||!sentence(src))return {value:base,changed:false,review:false};
+    const hold={value:base,changed:false,review:true};
+    if(/[?？]|[“”"'‘’]|(?:[.。!！]|니다|었어요|했어요)\s+[가-힣]/.test(t)||/(?:줄|늘|들|속|높|낮|놓|먹|살|죽|쌓|움직|옮|밀|끓|기울|잡|벌|들여|숙|쌓여|묶)입니다$/.test(t))return hold;
+    if(/(?:이거|저거|그거)(?:는|로|를|저|요|좀|\s+(?:저|좀|그걸))|(?:그걸로|이걸로)\s*(?:좀\s*)?해\s*주세요|[가-힣]라고\s*하세요$/.test(t))return hold;
+    for(const [re,to] of rules){
+      if(!re.test(t))continue;
+      let v=t.replace(re,to).replace(/\s+/g,' ').trim();
+      if(v===t||v.length<2||sentence(v)||v.length>Math.max(24,t.length+1)||/^(?:것|함|하기|아님|경우|있음|없음|분도 있음|필요할 수도)$/.test(v))return hold;
+      const numbers=u=>u.match(/\d+(?:[.,]\d+)*(?:%|배|일|년|개월|명|개|회|번|세|분|주|시간)?/g)?.join('/')||'';
+      if(numbers(t)!==numbers(v))return hold;
+      const no=s=>/(?:아니|아닐|아닙|아님|없|않|불가|금지|못|안\s*(?:되|돼|됨|됩|될)|하지\s*마)/.test(s);
+      if(no(t)!==no(v))return hold;
+      if(/수도\s*있|수(?:가)?\s*있|일\s*수/.test(t)&&!/(?:수도|수\s*있|가능|전망)/.test(v))return hold;
+      const suffix=src.match(/[!！…~]+$/)?.[0]||'';
+      return {value:v+suffix,changed:true,review:false};
+    }
+    return hold;
+  }
+  function format(s,parts,core=''){
+    const k=parts.length, a=plain(s), word=plain(core);
+    if(k===1)return [a];
+    if(word&&k===3&&a.includes(word)){
+      const pos=a.indexOf(word);
+      if(pos>0&&pos+word.length<a.length)return [a.slice(0,pos),word,a.slice(pos+word.length)];
+    }
+    return splitSegs(a,parts,true);
+  }
+  return {prompt,rewrite,format,plain,sentence,exception};
+})();
+/* FX_TEXT_END */
 if (typeof window !== 'undefined') window.Engine = Engine;
 
 /* ---------- GPT 기다림 표시 (모든 편집기 공통) ----------
@@ -3769,7 +3925,7 @@ window.EditBrief=(()=>{
   const z=m.docReport;if(!z)return [];
   if(!m.guide)return [z.summary,z.locked?'동일 회차 편집 우선 · 문서는 대조만 했습니다.':'대조 자료 미적용'];
   const line=(label,items,k)=>label+' '+items.filter(x=>z.bonus(k,x.s,x.e??x.s)>0).length+'/'+items.length;
-  return [z.summary,'대조 구간에 배치된 본편 항목과 예고 · '+[line('예고',plan.preview,'preview'),line('소제목',plan.B,'chapter'),line('효과자막',plan.fx,'fx')].join(' · ')];
+  return [z.summary,'대조 구간에 배치된 본편 항목과 예고 · '+[line('예고',plan.preview,'preview'),line('소제목',[...plan.B,...(plan.plain||[])],'chapter'),line('효과자막',plan.fx,'fx')].join(' · ')];
  }
  return {match,prepare,enable,result};
 })();
@@ -3913,7 +4069,7 @@ function localPlan(m) {
     let k=c.i;
     while(C[k+1]?.pd&&k<c.i+10)k++;
     const title=chapterTitle(C,c.i,k,H);
-    if(title===null||plan.chapters.some(x=>x.title===title)||!cuts.some(x=>Math.abs(x.a-c.a)<=25))continue;
+    if(title===null||plan.chapters.some(x=>x.title===title))continue;
     plan.chapters.push({s:c.i,title});prev=c.a;
   }
   const tail=C.find(c=>c.a>end*.75&&/정리해|정리하|정리해드|마지막으로/.test(c.key));
@@ -3929,12 +4085,14 @@ function localPlan(m) {
   }
   candidates.sort((a,b)=>a.score-b.score);
   if(candidates.length)plan.preview=[candidates[0]];
+  plan.options=candidates.slice(1,10).map(c=>[c]);
   const seen=new Set();
   for(let i=0;i<C.length;i++){
     const c=C[i];
     if(c.a<90||c.b>end-150)continue;
-    const phrase=C.slice(i,i+3).map(z=>z.key).join('');
-    const media=profile.stock.find(x=>!seen.has(x.id)&&x.tags.split('|').some(t=>phrase.includes(t)));
+    const phrase=c.key;
+    const media=profile.stock.filter(x=>!seen.has(x.id)&&x.tags.split('|').some(t=>phrase.includes(t)))
+      .sort((x,y)=>window.FinishRules.stockScore(c.str,y)-window.FinishRules.stockScore(c.str,x))[0];
     if(media&&c.a>420&&c.a-(plan.inserts.at(-1)?.at||-900)>870){
       const e=c.b-c.a>=67?i:Math.min(C.length-1,i+1);plan.inserts.push({s:i,e,...media,at:c.a});seen.add(media.id);
     }
@@ -3953,6 +4111,399 @@ function localPlan(m) {
 
 
 // 새 대본만 재구성한다. 사람이 완성한 동일 촬영본과 예고의 기존 클립은 그대로 가져온다.
+// 완성본 기준 모드. 원문과 대조하는 검수 정보는 이 창의 실행 기록에만 둔다.
+window.FinishRules=(()=>{
+ const E=window.Engine;
+ const compact=s=>String(s??'').normalize('NFC').toLowerCase().replace(/[^가-힣a-z0-9%①-⑳]/g,'');
+ const tc=f=>[Math.floor(f/1800),Math.floor(f/30)%60,Math.round(f)%30].map(x=>String(x).padStart(2,'0')).join(':');
+ const str=(C,s,e)=>C.slice(s,e+1).map(c=>c.str).join(' ').trim();
+ const state=m=>m.finishReview??={review:[],fixes:[],tags:0,dupes:0,blocked:0,preview:0,reason:[],skipped:0};
+ const flag=(m,at,line)=>state(m).review.push({at,line});
+ const normalized=s=>String(s??'').normalize('NFC').toLowerCase().replace(/[\s\-_.·,()\[\]{}'"]/g,'');
+ const clientKey=s=>{const a=normalized(s),b=a.replace(/(의원|병원|클리닉|clinic)$/,'');return b.length>=2?b:a;};
+ const numeric=/\d|[①-⑳%㎜㎝℃㎏]|(?:한|두|세|네|다섯|여섯|일곱|여덟|아홉|열)\s*(?:개|회|번|달|시간|주|살|가지)/;
+ const sensitive=/평생|영구|이상|이하|미만|까지|부터|최대|최소|위험|부작용|악성|양성|음성|금지|필수|가능|절대|아니|않|없|있|불가|일시|경우|필요|제외|만약|복용|처방|금기|매일|권장|강제|정상|비정상|증가|감소|전후|않|성분|유효|무효|보험|보장|무료|유료/;
+ // 숫자/의미/대상 교체를 자동화하지 않는다. 띄어쓰기와 단일 철자 차이를 좁게 허용한다.
+ function typo(a,b,key,approved){
+   const x=compact(a),y=compact(b);
+   if(!x||!y||numeric.test(a+b)||!/^[가-힣A-Za-z ]+$/.test(a+b))return false;
+   if(x===y)return true;
+   const fragile=/^(안|못|비|무|유|미|불)|(?:아님|금물|마세요|해요|된다|말기|피하기|전|후|정|약|주사|크림|정제|캡슐|제품|치료|수술|시술|원장|선생님|실장|씨)$/;
+   if(sensitive.test(a)||sensitive.test(b)||fragile.test(a)||fragile.test(b))return false;
+   if(approved&&clientKey(b)===key&&x.length>=3&&Math.abs(x.length-y.length)<=1&&E.lcsAlign(x,y).len>=Math.max(x.length,y.length)-1)return true;
+   if(x.length<3||x.length!==y.length||!approved&&x.length<4)return false;
+   const diff=[...x].filter((v,i)=>v!==y[i]);
+   if(diff.length!==1)return false;
+   const j=[...x].findIndex((v,i)=>v!==y[i]), v=x.charCodeAt(j)-44032,w=y.charCodeAt(j)-44032;
+   return v>=0&&w>=0&&[Math.floor(v/588)!==Math.floor(w/588),Math.floor(v/28)%21!==Math.floor(w/28)%21,v%28!==w%28].filter(Boolean).length===1;
+ }
+ function dictionary(client,memo,items){
+   const key=clientKey(client), map=new Map(), names=new Set([client,...String(memo||'').split(/[\n,;]+/).filter(s=>!/[→>]/.test(s)).map(s=>s.trim().replace(/\s*(?:대표)?원장(?:님)?$/,''))].filter(x=>x?.length>=2));
+   function add(a,b,src){
+     if(typeof a!=='string'||typeof b!=='string')return;
+     a=a.trim();b=b.trim();
+     if(a===b||a.length<2||a.length>28||!b||b.length>28||/[\r\n<>]/.test(a+b))return;
+     const entry=map.get(a)||new Map(), q=entry.get(b)||{a,b,times:new Set(),rank:0};
+     q.rank=Math.max(q.rank,src.rank);
+     if(src.at>0)q.times.add(src.at);
+     entry.set(b,q);map.set(a,entry);
+   }
+   if(!key||key==='공통')return [];
+   for(const row of String(memo||'').split(/[\n;]+/)){
+     const pair=row.match(/^\s*(?:[-•*]\s+)?([가-힣a-zA-Z0-9 .%·-]{2,28}?)\s*(?:→|->|=>)\s*([가-힣a-zA-Z0-9 .%·-]{1,28})\s*$/);
+     if(pair)add(pair[1],pair[2],{rank:5});
+   }
+   const records=new Set();
+   for(const x of items){
+     if(x?.kind!=='pair')continue;
+     if(typeof x.was!=='string'||typeof x.now!=='string')continue;
+     const scope=clientKey(x.scope||x.client||'');
+     if(scope&&scope!=='공통'&&scope!==key)continue;
+     const own=scope===key;
+     if(!x.fb){
+       const a=compact(x.was),b=compact(x.now),len=Math.max(a.length,b.length);
+       if(!a||!b||len>28||Math.min(a.length,b.length)<len*.67||E.lcsAlign(a,b).len<len*.55)continue;
+       if(x.rec){
+         const id=JSON.stringify([x.rec,x.was,x.now,scope]);
+         if(records.has(id))continue;
+         records.add(id);
+       }
+     }
+     add(x.was,x.now,{rank:!own?0:x.fb==='client'?4:x.fb?3:1,at:own&&!x.fb?Number(x.at):0});
+     const z=map.get(x.was.trim())?.get(x.now.trim());
+     if(z&&own&&x.fb&&x.always)z.always=true;
+   }
+   const out=[];
+   for(const entry of map.values()){
+     const choices=[...entry.values()].sort((a,b)=>b.rank-a.rank), q=choices[0];
+     const conflict=choices.filter(x=>x.rank>0).length>1||map.has(q.b);
+     const approved=q.rank===5||!!q.always;
+     const repeated=q.times.size>1&&Math.max(...q.times)-Math.min(...q.times)>=3600000;
+     const safe=!conflict&&(approved||repeated)&&typo(q.a,q.b,key,approved);
+     out.push({...q,safe,conflict,values:choices.filter(x=>!q.rank||x.rank).slice(0,3).map(x=>x.b)});
+   }
+   // 업체 메모의 단독 이름은 검수 전용이다. 같은 직함 앞에서 한 글자만 다른 이름을 대조한다.
+   for(const name of names)if(/^[가-힣]{2,4}$/.test(name)&&String(memo).includes(name+' 원장'))out.push({name});
+   return out.sort((x,y)=>(y.a?.length||0)-(x.a?.length||0));
+ }
+ async function load(m,client,learning){
+   const k=clientKey(client);
+   if(!k||learning===false)return [];
+   let memo;
+   try{memo=JSON.parse(localStorage.getItem('spell-cnote-'+k)||'null');}catch{}
+   const get=async (tool,client)=>{
+     try{const list=(await window.learnApi?.load?.({tool,client}))?.items;return Array.isArray(list)?list:[];}
+     catch{state(m).reason.push('표기 기록을 읽지 못했습니다. '+tool);return [];}
+   };
+   const [notes,pairs]=await Promise.all([get('spellnote',k),get('spell','공통')]);
+   for(const row of notes)if(row?.kind==='memo'&&(!memo||(+row.ts||0)>(+memo.ts||0)))memo=row;
+   return dictionary(client,memo?.text||'',pairs);
+ }
+ function correct(m,dict,value,at,kind,limit=Infinity){
+   if(!value||!dict.length)return value;
+   const updates=[],edge=t=>!t||/[\s↵¦.,!?~…'"‘’“”()\[\]·]/.test(t);
+   for(const q of dict){
+     if(q.name){
+       for(const hit of value.matchAll(/(?:^|\s)([가-힣]{2,4})(?=\s*(?:대표)?원장)/g)){
+         const word=hit[1];
+         if(word!==q.name&&word.length===q.name.length&&[...word].filter((z,i)=>z!==q.name[i]).length===1)flag(m,at,kind+' 이름 대조  '+value+'  ↔  '+q.name+' 원장');
+       }
+       continue;
+     }
+     let start=0,i;
+     while((i=value.indexOf(q.a,start))!==-1){
+       const end=start=i+q.a.length;
+       if(!edge(value[i-1])||!edge(value[end])||updates.some(z=>i<z.end&&end>z.i))continue;
+       const name=/^\s*(?:대표)?(?:원장|교수|선생|박사|실장|님|제품|약품|주사|시술|수술|치료|성분|제약|정제|캡슐)/.test(value.slice(end));
+       if(!q.safe||name||value.length+q.b.length-q.a.length>limit){
+         flag(m,at,kind+' '+(q.conflict?'표기 충돌':'표기 대조')+'  '+value+'  ↔  '+q.values.join(' / '));continue;
+       }
+       updates.push({i,end,q});
+     }
+   }
+   let next=value;
+   for(const {i,end,q} of updates.sort((a,b)=>b.i-a.i))next=next.slice(0,i)+q.b+next.slice(end);
+   if(next!==value){
+     if(next.length>limit){flag(m,at,kind+' 길이 확인  '+value+'  ↔  '+next);return value;}
+     state(m).fixes.push({at,line:kind+'  '+value+'  →  '+next});
+   }
+   return next;
+ }
+ // 단위·범위·극성은 본문 한 줄씩이 아니라 실제 켜져 있는 그래픽 전체와 대조한다.
+ function facts(raw){
+   const v=String(raw||'').replace(/[①-⑳]/g,c=>' 순번'+(c.charCodeAt(0)-9311)+' ')
+    .replace(/(첫|둘|두|셋|세|넷|네|다섯|여섯|일곱|여덟|아홉|열|\d+)\s*(?:번\s*)?째/g,(_,a)=>' 순번'+({첫:1,둘:2,두:2,셋:3,세:3,넷:4,네:4,다섯:5,여섯:6,일곱:7,여덟:8,아홉:9,열:10}[a]||a)+' ')
+    .normalize('NFKC').replace(/(\d),(?=\d{3}\b)/g,'$1').replace(/퍼센트/g,'%').replace(/밀리미터/g,'mm').replace(/센티미터/g,'cm')
+    .replace(/(한|두|세|네|다섯|여섯|일곱|여덟|아홉|열)\s*(개|회|번|달|시간|주일|살|가지)/g,(_,a,b)=>String(['','한','두','세','네','다섯','여섯','일곱','여덟','아홉','열'].indexOf(a))+b);
+   const units='개월|시간|분의|주일|만원|천원|억원|번째|가지|년|월|달|주|일|시|분|초|회|번|개|살|세|배|원|도|명|장|층|병|mg|ml|mm|cm|kg|g|%';
+   const after='(?=$|[^가-힣a-z]|까지|부터|씩|간|마다|이상|이하|미만|초과|동안|정도|이면|입니다|에서|에|은|는|을|를|이|가|로|도|만|과|와)';
+   const nums=[...v.matchAll(new RegExp('순번[0-9]+|[0-9]+(?:[.][0-9]+)?(?:(?:'+units+')|\\s+(?:'+units+')'+after+')?','ig'))].map(x=>x[0].replace(/\s/g,'').toLowerCase());
+   const s=v.replace(/\s/g,'');
+   const negative=/아니(?!면)|아닌|아닙|아님|아닐|않|없|불가|금지|말아야|마세요|말자|지말|못하|못해|못쓰|못받|못되|안되|안돼|안하|안해|안쓰|안받|안좋|안맞|안가|안먹|≠|구분되는/.test(s);
+   const maybe=/수도?(?:있|는있|있어)|가능|경우에따라|수도$|지도모|사람마다|개인차/.test(s);
+   const must=/반드시|무조건|필수|꼭해야|항상|무조건|절대|확실히|100%/.test(s);
+   const conditions=[['평생',/평생|일생|생애/],['까지',/(?:\d|개|회|번|시|년|일|분|배|달|원|살|세|주|명|%)까지|최대/],['최소',/최소|적어도/],['부터',/\d(?:개|회|번|시|년|일|분|배|달|원|살|세|주|명)?부터/],['미만',/미만/],['이상',/\d(?:개|회|번|시|년|일|분|배|달|원|살|세|주|명|%)?이상/],['이하',/이하/],['초과',/초과/],['매일',/매일|날마다|하루마다/],['매주',/매주|주마다/],['매달',/매달|매월|달마다/],['매년',/매년|해마다/],['마다',/\d(?:개|회|번|시|시간|년|일|분|달|주)마다/],['범위',/\d(?:개|회|번|시|년|일|분|달|주)?[~∼~-]\d/]].filter(([,re])=>re.test(s)).map(([k])=>k);
+   return {nums,negative,maybe,must,conditions};
+ }
+ function compare(said,shown){
+   const a=facts(said),b=facts(shown),why=[];
+   const missing=(x,y)=>[...new Set(x.filter(v=>!y.includes(v)))];
+   const diff=[...missing(a.nums,b.nums),...missing(b.nums,a.nums)];
+   if(diff.length)why.push('수치·단위 '+diff.join('/'));
+   const cond=[...missing(a.conditions,b.conditions),...missing(b.conditions,a.conditions)];
+   if(cond.length)why.push('조건 '+cond.join('/'));
+   if(a.negative!==b.negative&&!(asks(said)&&asks(shown)&&/(?:그렇진 않나요|되는 거 아닌가요)[?？]$/.test(said)))why.push('부정 표현');
+   if(b.must&&!a.must||a.maybe&&!b.maybe&&/(?:필수|무조건|확정|꼭|반드시|해야|보장|금지|불가|항상|절대)/.test(shown))why.push('가능성·단정');
+   if(/(?:경우에만|때만|한해서|한하여|에따라|에따라서|라면|다면|있으면|없으면|지나면|받으면|할경우)/.test(compact(said))&&!/(?:경우|때|한해|만$|따라|마다|면|조건|라서|시$|개인차)/.test(compact(shown)))why.push('전제 조건');
+   return why;
+ }
+ const ord=/^(?:(?:그리고|그다음|또|자|다음은|마지막으로)[ ,]*)?(?:(?:첫|두|세|네|다섯|여섯|일곱|여덟|아홉|열|\d+)\s*(?:번\s*째|째)|[①-⑳]|\d+[.)]\s|하나[,. ]|둘[,. ]|셋[,. ])/;
+ const asks=s=>/[?？]\s*$|(?:인가요|일까요|할까요|신가요|되나요|나요|할까|습니까|어떻게|있을까)[. …]*$/.test(s);
+ const ended=s=>!!s&&/(?:습니다|니다|어요|아요|세요|예요|에요|죠|거든요?|답니다|있다|없다|한다|된다|이다|해요|돼요|네요|요|[.!?。？！])["'”’…!?.\s]*$/.test(s.trim());
+ const joiner=/^(?:그리고|그래서|그러니까|그렇기 때문에|왜냐|특히|또한|게다가|예를 들|이렇게|그러다|다만|오히려|하지만|반면|그러면서|그게|이 부분|그 부분|그중|그 중|그걸|그거|저희가|그러면 이제|이것도|반대로)(?:\s|[,.]|$)/;
+ const continuation=s=>/(?:점은|이유는|경우는|가지가|두고|하면|하면요|이라면|된다면|때문에|하니까|때에는|했는데|하려면|은데|인데|있지만|하거나|중에서|한편|라는|다는|해야|해서|으로|적인|거나|다만|하지만|않고|경우에는|고요|는데요|지만요|때문에요|보면요)[ ,.…]*$/.test(s);
+ const topicStart=/^(?:그럼|그러면|그렇다면|다음|이번에는|두번째 주제|마지막으로|정리하|끝으로|오늘(?:의)? (?:내용|이야기)|이제 (?:다음|마지막)|여기서 질문)/;
+ function boundaries(m,hints=[]){
+   const {C}=m,protect=new Set();
+   for(const list of E.fxContext.groups(C,hints,[]))for(let i=list[0].s+1;i<=list.at(-1).e;i++)protect.add(i);
+   return i=>{
+     const c=C[i],p=C[i-1];if(!p||!c)return false;
+     const t=c.str.trim(),prev=p.str.trim();
+     if(protect.has(i)||ord.test(t)||!ended(prev)||continuation(prev)||asks(prev)||p.pd)return false;
+     const intro=str(C,i,Math.min(i+5,C.length-1));
+     if(c.pd)return !/^(?:네[.! ]*$|맞아요|그렇죠|아하|아 네|맞습니다)/.test(t)&&(/[\?？]|까요|나요|세요|건가|습니까|일까/.test(intro)||topicStart.test(t));
+     if(joiner.test(t)||/^(?:네|맞아요|아니요|맞습니다|그렇죠|예)[ .,!]/.test(t))return false;
+     const q=C.slice(i,i+3).find(z=>asks(z.str));
+     return topicStart.test(t)||!!q&&!q.pd&&!C.slice(i,q.i).some(z=>ended(z.str));
+   };
+ }
+ function partition(m,B,eligible,locked=false){
+   if(locked)return [];
+   const plain=[];
+   for(let i=B.length-1;i>=0;i--){
+     const b=B[i];if(!b.noCut&&eligible(b.s))continue;
+     B.splice(i,1);
+     if(b.title)plain.unshift({s:b.s,at:m.C[b.s].a,title:b.title});
+     state(m).blocked++;
+   }
+   return plain;
+ }
+ function headings(plan,L){
+   const main=plan.B.map(x=>({a:x.start+(plan.cross??28),title:x.title}));
+   for(const x of plan.plain||[])main.push({a:x.at+L.offset(x.at),title:x.title});
+   return main.sort((x,y)=>x.a-y.a);
+ }
+ const skip=/안녕하|구독|감사합니다|다음 영상|영상 끝까지|채널에|반갑습니다|소개 부탁|좋아요를/;
+ const vague=/^(?:(?:근데|그럼|그러면|자|그래서|아니|그런데)\s*)?(?:그게|이게|여기|이거|그거|그걸|그분|이걸|아까|그런데요|보시면|저거|이 부분|이렇게|그 부분|이것|그것|저기|그렇게|그다음|말씀하신)/;
+ const hook=/왜|어떻|어떤|할까|할 수|얼마|뭐가|언제|뭘|몇 |뭔가|혹시|차이|문제|어렵|비용|잘못|생각보다|오히려|주의|정말|평생|재치료|중요|위험|처음|다시|[?？0-9]/;
+ const cliff=/그런데|다만|이유|경우|다르|달라|어렵|주의|변수|중요|문제|생각보다|않|아니|아닌|아닙|아님|없|왜|차이|필요|조심/;
+ const caution=/^(?:하지만|그렇지만|다만|그런데|단[, ]|예외|그렇다고|반드시|무조건|반면|오히려|물론|그렇다고 해서)/;
+ const dependent=/^(?:을 |를 |는 |은 |하고요|하지 |하셔야|아니라|되기 |때문|경우에|부분이|것이|게 |건 |수 있|수 없|줄 수|않|해야 |반드시 그런|그런데도|그래서요|거예요)/;
+ function terms(s){
+   return [...new Set((s.match(/[가-힣a-zA-Z]{2,}/g)||[]).map(w=>w.replace(/(.{2,}?)(?:으로|에서|하고|하면|이나|인데|은|는|을|를|이|가|와|도|에|의|과|랑|로)$/,'$1')).filter(w=>!(/^(?:그|어|이제|저희|보통|아무|근데|하는|하고|있는|있어|많이|되는|하면|나중|이런|이렇|그런|그렇|저는|있습|없습|같이|저도|원장님|처음|다시|생각|말씀|있을|가장|오늘|다음|경우|그러|어떻|정말|일단|대해서|같은|때문|하나|먼저|요즘|그냥|사실)/.test(w)||/(?:니다|는데|다면|세요|까요|었어요|거나|기도|는지|나요|죠)$/.test(w))))];
+ }
+ const topic=w=>!/^(?:가능|다른|상태|문제|너무|약간|조금|이거|이게|지금|그럼|사람|기준|이슈|보면|세도|않을|되게|관련|중요|이번|좋아|예전|보여|처럼|이렇게|직접|어떤|그때|정도|아까|여기|그래|역시|이것|들어|제일|이야기|우리나라|좋은|수도|아주|받는|진짜|때는|여러|없을|보셔|방법|조심|지나|바로|일반|선생님|변호사님)/.test(w);
+ function preview(m,preferred,pools,target,limit=720){
+   const {C,cuts,end}=m, S=state(m), idx=new Map(cuts.map(c=>[c.i,c.a]));
+   idx.set(C.length,end);
+   const groups=[],seen=new Set(), body=compact(str(C,0,C.length-1)),freq=new Map();
+   function frequent(w){if(!freq.has(w))freq.set(w,body.split(compact(w)).length-1);return freq.get(w)>=3;}
+   const insideList=new Set();
+   for(const list of E.fxContext.groups(C,[],[]))for(let i=list[0].s+1;i<=list.at(-1).e;i++)insideList.add(i);
+   function add(rows,weight=0){
+     if(!rows?.length||rows.length>3)return;
+     const key=rows.map(x=>x.s+'-'+x.e).join(',');
+     if(seen.has(key))return;
+     const arr=[];let length=0,score=weight,context='';
+     for(const [i,x] of rows.entries()){
+       const {s,e}=x,a=idx.get(s),b=idx.get(e+1);
+       if(!C[s]||!C[e]||s>e||a==null||b==null||a<30||b-a<40||arr.some(z=>z.b>a)||insideList.has(s)||insideList.has(e+1))return;
+       const first=C[s],last=C[e],p=C[s-1],n=C[e+1],t=first.str.trim(),all=str(C,s,e);
+       if(last.pd||asks(last.str)||!ended(last.str)||continuation(last.str)||skip.test(all)||ord.test(t)||dependent.test(t))return;
+       if(p&&(first.pd&&(p.pd||continuation(p.str))||!first.pd&&(!ended(p.str)||continuation(p.str)||p.pd||asks(p.str))))return;
+       if(n&&!n.pd&&(caution.test(n.str)||/^(?:하는 건|는 건|지 않|아닙|않아|아니라|없어|할 때만|경우에는|아니에요)/.test(n.str)))return;
+       if(C.slice(s+1,e+1).some((z,j)=>z.pd&&!C[s+j].pd))return;
+       if(first.pd&&!C.slice(s,e+1).some(z=>z.pd&&asks(z.str)))return;
+       if(/^(?:다만|하지만|그렇지만|그래서|왜냐하면|그러니까|그렇기 때문에|그렇다고|예를 들|반면|오히려)/.test(t)&&!i)return;
+       const early=C.slice(s,e+1).filter(z=>z.a<a+60).map(z=>z.str).join(' ');
+       const ts=terms(early).filter(topic), named=ts.some(frequent);
+       if(!i){
+         const questionText=first.pd?C.slice(s,e+1).filter(c=>c.pd).map(c=>c.str).join(' '):early;
+         const focus=terms(questionText).filter(topic).filter(w=>!/^(?:되지|되면|되나요|잖아요|좋지|할까|하나요|된다고|될까요|맞지)/.test(w)).filter(frequent);
+         if(!focus.length&&(vague.test(t)||!ts.length||/^(?:약간|조금|좀 더|아까처럼|그런 거|그건|그러면 이게)/.test(t)))return;
+         if(first.pd&&focus.some(w=>w.length>=3))score+=8;
+         const echoed=first.pd&&focus.some(w=>terms(all.slice(questionText.length)).includes(w));
+         if(echoed)score+=6;
+         if(!named&&/같습니다|비유|예를|처럼|마치 |원단|재단/.test(all))return;
+         if(a>end*.83&&/정리|마지막|목표|기억|결론|보셔야|바랍니다|좋겠습니다/.test(all))score-=12;
+         score+=(first.pd?6:0)+(named?10:-4)+(hook.test(early)?8:0)+(vague.test(t)?(echoed?-5:-13):0)+(terms(t).some(frequent)?3:0);
+       }else{
+         if(!terms(all).some(w=>compact(context).includes(compact(w)))&&!/비유하|같습니다|같아요|마치 |처럼/.test(all))return;
+         score-=3;
+       }
+       score+=Math.min(10,m.guide?.bonus('preview',s,e)||0)+Math.min(6,(m.history?.bonus(s,e,2)||0)*2);
+       if(cliff.test(last.str))score+=6;
+       if(/정리하|결론적|만 (?:하시면|하면)|이상입니다|기억하|감사합/.test(last.str))score-=6;
+       context+=' '+all;length+=b-a;arr.push({a,b,s,e});
+     }
+     if(length<Math.max(165,Math.min(240,target*.49))||length>limit)return;
+     if(!terms(context).some(frequent))score-=8;
+     seen.add(key);
+     groups.push({arr,score:score-Math.abs(length-target)/27});
+   }
+   add(preferred,9);
+   for(const row of pools||[])add(row,4);
+   // 동일 대화의 온전한 구간을 추가로 조합한다. 컷 경계 밖으로 잘라 내지 않는다.
+   const cs=[...idx.keys()].sort((a,b)=>a-b);
+   for(let j=0;j<cs.length-1;j++){
+     for(let l=j+1;l<cs.length&&idx.get(cs[l])-idx.get(cs[j])<=limit;l++){
+       const s=cs[j],e=cs[l]-1;
+       if(idx.get(e+1)-idx.get(s)<165||!ended(C[e]?.str))continue;
+       add([{s,e}]);
+     }
+   }
+   groups.sort((x,y)=>y.score-x.score);S.preview=groups.length;
+   S.chosen=groups[0]?.arr.map(z=>str(C,z.s,z.e)).join(' / ');
+   return groups[0]?.arr||[];
+ }
+ function effectParts(x){
+   const words=x.words||[],reverse=Number(x.style)===602, j=words.length>1&&!reverse?1:0;
+   const plain=w=>(Array.isArray(w)?w.join(''):String(w||'')).trim();
+   return {j,phrase:plain(x.phrase||words[j]),tag:plain(x.tag??(words.length>1?words[1-j]:''))};
+ }
+ function tidy(tag,phrase){
+   if(!tag)return {tag:'',phrase};
+   const t=compact(tag),v=compact(phrase);
+   if(t&&(/^(그래서|그런데|그리고|그러므로|하지만요|그러니까|그러면|근데|따라서|그러니|또는|하지만)$/.test(t)||
+     v===t||v.startsWith(t)&&t.length>=2||/(?:은|는|를|을)$/.test(t)&&t.length>=3&&v.startsWith(t.slice(0,-1))))return {tag:'',phrase};
+   if(/(?:다면|하면|경우|따라|때|전|후|이면|마다|까지|부터|지나면|있으면|없으면|중에|라면)$/.test(t)||numeric.test(tag)||sensitive.test(tag))return {tag,phrase};
+   if(/(?:을|를|의|에서|위한|대한|로부터|에게|또는|혹은)$/.test(t)&&!/^(?:서울|오늘|내일|비율|확률|가을|겨울|얼굴|수술|시술|치료율|주의|정의|동의|회의|문의|전문의)$/.test(t)){
+     if((tag+' '+phrase).length<=24)return {tag:'',phrase:tag+' '+phrase};
+     return {tag,phrase,review:true};
+   }
+   return {tag,phrase};
+ }
+ function rewrite(x,before,next){
+   if(before.phrase===next.phrase&&before.tag===next.tag)return;
+   if(x.words){
+     const j=before.j,words=x.words.slice(),old=words[j];
+     if(before.phrase!==next.phrase)words[j]=Array.isArray(old)&&old.length>1?E.fxText.format(next.phrase,old,old[1]):next.phrase;
+     if(words.length>1)words[1-j]=next.tag||' ';
+     x.words=words;x.shortened=true;
+   }
+   x.phrase=next.phrase;x.tag=next.tag;
+   const pos=x.core?x.phrase.indexOf(x.core):-1;
+   if(pos>=0){x.left=x.phrase.slice(0,pos);x.right=x.phrase.slice(pos+x.core.length);}
+   else{x.left='';x.core='';x.right='';}
+ }
+ function unique(m,plan,dict){
+   const out=[],S=state(m);
+   for(const x of [...plan.fx].sort((a,b)=>a.a-b.a)){
+     if(x.editor||x.inner){out.push(x);continue;}
+     const before=effectParts(x);
+     if(!before.phrase){out.push(x);continue;}
+     const phrase=correct(m,dict,before.phrase,x.a,'효과자막',24);
+     const tag=correct(m,dict,before.tag,x.a,'첨자',13);
+     const next=tidy(tag,phrase);
+     if(next.review)flag(m,x.a,'첨자 길이  '+tag+'  /  '+phrase);
+     if(tag!==next.tag)S.tags++;
+     rewrite(x,before,next);
+     const said=str(m.C,x.s,x.e);
+     const key=compact(next.tag+E.fxText.rewrite(next.phrase,{}).value);
+     const protectedRow=x.series||x.editor||x.inner||x.kind==='q'||x.kind==='a'||[600,601].includes(+x.style)||asks(said)||asks(phrase)||m.C[x.s].pd||ord.test(said)||numeric.test(tag);
+     if(!protectedRow&&key.length>=5&&out.slice(-4).some(z=>{
+       if(!z._repeat||x.a-z.b>300||z._repeat!==key||plan.B.some(g=>z.b<=g.at&&g.at<=x.a))return false;
+       const prev=str(m.C,z.s,z.e);
+       if(m.C.slice(z.e+1,x.s).some(c=>c.pd||asks(c.str))||compare(prev,said).length||compare(said,prev).length)return false;
+       const a=terms(prev),b=terms(said);
+       return compact(prev)===compact(said)||a.length&&b.length&&a.filter(w=>b.includes(w)).length/Math.max(a.length,b.length)>=.8;
+     })){S.dupes++;continue;}
+     if(!protectedRow)x._repeat=key;
+     out.push(x);
+   }
+   plan.fx=out;
+ }
+ const face=/농담|웃음|장난|하하|ㅎㅎ|ㅋㅋ|재밌|솔직히|저도|제가 (?:직접|예전|어릴|겪|당|처음|해 봤|경험)|저는 (?:그때|예전|처음|정말)|기억이 나|경험담|시청자|여러분|꼭[ ]|꼭$|잊지|기억해|기억하|하지 마|하세요|해 주세요|하셔야|권해|추천드|명심|중요한 건|중요한 것은|말씀드리고|당부|절대|반드시|제일 중요한/;
+ const risk=/개인|고객|사례|환자|카톡|이름|얼굴|표정|인물|모델|아이[가-힣 ]|어린이|남자|여자|남성|여성|어르신|실장|원장|의사|간호사|출연|증례|원본|피가|유혈|혈흔|출혈|피범벅|절개|수술[ ]?(?:중|과정|장면|영상)|실제[ ]?수술|전후|[가-힣]{2,4}님|person|patient|portrait|face|blood|surgery|interview|woman|people|doctor|child/i;
+ const visual=/장치|도구|작동|모형|구조|과정|기구|치아|잇몸|충치|피부|교정|임플란트|레진|라미네이트|칫솔|양치|관절|무릎|허리|연골|근육|필름|세라믹|렌즈|기계|기둥|모공|탈모|부위|뼈|탄력|다듬|붙이|바르|씻|넣는|움직|사용법|방법|세척|설치|조립|분해|제품|과정|동작|운동|제거|3d|도면|모식도|그림|애니메이션|도식/i;
+ function stockScore(said,asset){
+   const name=String(asset?.caption||asset?.clip?.name||asset?.name||'').split(/[\\/]/).at(-1).replace(/\.[a-z0-9]{2,5}$/i,'');
+   if(face.test(said)||risk.test(name)||/피나는|잇몸피|피흘|혈액|상처|환부|실사례|피부절개|동의서|시술전|시술후|생년월일|전화번호|내원자|자막바|썸네일/.test(compact(name)))return -2;
+   const keys=[...terms(name),...String(asset?.tags||'').split('|')].map(compact).filter(k=>k.length>=2);
+   const message=compact(said);
+   // '앞니' 같은 넓은 태그 하나로 특정 시술을 대신 보여 주지 않는다.
+   for(const topic of ['라미네이트','임플란트','미니쉬','인비절라인','레진','보톡스','필러','세라믹','스케일링','신경치료','교정장치','레이저','스테로이드','엑스레이']){
+     if(compact(name).includes(topic)&&!message.includes(topic))return -1;
+   }
+   const match=keys.some(k=>message.includes(k))||compact(name).length>=2&&message.includes(compact(name));
+   if(!match||!/[가-힣A-Za-z]{2}/.test(name)||/^(?:clip|img|video|stock|untitled|자료|화면|시퀀스|영상|dsc|mov|pexels|shutterstock|소스|스톡|느낌|편집)[ _-]*[0-9_ -]*$/i.test(name))return -1;
+   return visual.test(said+' '+name)?2:0;
+ }
+ function screen(m,plan,stock){
+   const S=state(m);
+   plan.inserts=plan.inserts.filter(x=>{
+     const asset=stock.find(z=>z.id!=null&&z.id===x.id)||x;
+     const zone=m.C.filter(c=>c.a<x.b&&c.b>x.a),said=zone.map(c=>c.str).join(' ');
+     const score=stockScore(said,asset),keep=score>=1&&!zone.some(c=>c.pd)&&!plan.fx.some(z=>z.a<x.b&&x.a<z.b&&/^(advice|joke|fun|quote)$/.test(z.kind));
+     if(!keep){
+       S.skipped++;
+       if(score>=-1&&score<1)flag(m,x.a,'자료화면 보류  '+(asset.caption||asset.clip?.name||'이름 확인')+'  /  '+said);
+     }
+     return keep;
+   });
+ }
+ async function finalize(m,plan,o,client,stock=[]){
+   if(plan.match)return;
+   const dict=await load(m,client,o.learning);
+   state(m).dict=dict.length;
+   for(const c of m.C){
+     const t=correct(m,dict,c.str,c.a,'기본자막');
+     if(t!==c.str){c.originalText=c.str;c.str=t;c.key=compact(t);c.corrected=true;}
+   }
+   for(const x of [...plan.B,...(plan.plain||[])])x.title=correct(m,dict,x.title,x.at,'소제목',26);
+   if(plan.firstTitle)plan.firstTitle=correct(m,dict,plan.firstTitle,0,'소제목',26);
+   unique(m,plan,dict);
+   screen(m,plan,stock);
+ }
+ function auditFx(x,V){
+   const text=z=>z.layers.filter(l=>!l.off).map(l=>l.text||'').filter(t=>t.trim()&&!/^[QA][.]?$/i.test(t.trim())).join(' ').trim();
+   x.proof=text(V[3].find(y=>y.a===x.a&&y.b===x.b));
+   if(x.follow){
+     const f=V[4].find(y=>y.a===x.follow.a&&y.b===x.follow.b);
+     if(!f)throw Error('효과자막 둘째 줄이 없습니다.');
+     x.proof+=' '+text(f);
+   }
+ }
+ function report(m,plan,L){
+   const S=state(m),list=[],problems=[];
+   const seen=new Set();
+   for(const x of L.events){
+     if(!x.proof)continue;
+     const at=tc(x.a),src=L.captions.filter(c=>c.main===x.main&&c.a<x.b&&c.b>x.a).map(c=>c.originalText||c.str).join(' ');
+     const diff=compare(src,x.proof);
+     if(diff.length){
+       const k=x.a+'-'+x.proof;
+       if(seen.has(k))continue;seen.add(k);
+       problems.push(at+'  '+(x.main?'본편':'예고')+'  '+diff.join(' · ')+'  | 대사  '+src+'  | 효과  '+x.proof);
+     }
+   }
+   if(!plan.match){
+     list.push('규칙 적용 · 첨자 정리 '+S.tags+'곳 · 반복 강조 제외 '+S.dupes+'곳 · 자료화면 제외 '+S.skipped+'곳 · 표기 보정 '+S.fixes.length+'곳');
+     list.push('예고 후보 '+S.preview+'개 중 '+(S.chosen?'선택  '+S.chosen:'안전한 구성 없음')+'  · 소제목만 '+(plan.plain?.length||0)+'곳');
+   }else list.push('동일 촬영본의 직접 편집과 문구 유지 · 대사와 효과자막 대조만 실행');
+   const line=x=>tc(x.at+L.offset(x.at))+'  '+x.line;
+   const notes=[...new Set(S.review.map(line))];
+   if(S.fixes.length)list.push('자동 표기 보정',...S.fixes.map(line));
+   list.push('효과자막 대사 대조 '+L.events.length+'곳 · 의미 확인 '+problems.length+'곳 · 기타 검수 '+notes.length+'곳');
+   if(problems.length||notes.length||S.reason.length){
+     m.warnings.push('대사·표기·자료 확인 '+(problems.length+notes.length+S.reason.length)+'건 · 실행 기록의 완성 시퀀스 시각 참고');
+     list.push(...problems,...notes,...S.reason);
+   }
+   return list;
+ }
+ return {clientKey,dictionary,correct,facts,compare,boundaries,partition,headings,preview,tidy,unique,stockScore,finalize,auditFx,report};
+})();
+// 끝. 완성본 검수 규칙
 const FxArt=(()=>{
  const F=E.fxContext, active=z=>z.layers.filter(l=>!l.off);
  const ok=(d,off)=>!(off?.[d.name]??/공중|목록|넘버링|CTA|사진|깨알|제한적\s*사용/.test(d.name));
@@ -3980,8 +4531,50 @@ const FxArt=(()=>{
    m.artCat=cat;
    m.artRules=E.fxRules(h.fxParts||[]);
  }
+ // 생성 후보가 결정된 뒤 처리한다. 밀도·구간·대본과 대조할 때는 원문을 사용한다.
+ // 저장된 예시의 문구 배열은 본편과 예고가 공유할 수 있어 직접 변경하지 않는다.
+ function shorten(m,L,plan){
+   const T=E.fxText, edits=[],review=[];
+   if(plan.match)return;
+   for(const x of L.events){
+     if(x.editor)continue;
+     const y=original(x), label=F.role(y.design||''), said=m.C.slice(x.s,x.e+1).map(c=>c.str).join(' ');
+     const opts={question:y.kind==='q'||label==='q'||Number(x.style)===600,
+       quoted:label==='quote'||/^[“"'‘「『].+[”"'’」』][.!…~]*$/.test(said.trim()),
+       vlog:/브이로그|vlog/i.test(m.P?.name||'')};
+     const row=T.rewrite(y.phrase,opts),tag=T.rewrite(y.tag,{...opts,question:opts.question||y.tag==='궁금해요'});
+     if(!row.changed&&!tag.changed&&!row.review&&!tag.review)continue;
+     const key={s:x.s,e:x.e,at:x.a,main:x.main};
+     if(row.review||tag.review)review.push(key);
+     if(!row.changed&&!tag.changed)continue;
+     x.phrase=row.value;x.tag=tag.value;
+     if(row.changed){
+       const word=String(y.core||'').trim(),at=word?x.phrase.indexOf(word):-1;
+       x.left=at<0?'':x.phrase.slice(0,at);x.core=at<0?'':word;x.right=at<0?'':x.phrase.slice(at+word.length);
+     }
+     if(Array.isArray(x.words)){
+       const reverse=Number(x.style)===602,j=x.words.length>1&&!reverse?1:0;
+       x.words=x.words.slice();
+       if(row.changed){
+         const parts=x.words[j], colors=Array.isArray(parts)?parts.filter(v=>String(v).trim()):[];
+         x.words[j]=colors.length>1?T.format(row.value,colors,colors[1]):row.value;
+       }
+       if(tag.changed&&x.words.length>1)x.words[reverse?1:0]=tag.value;
+     }
+     x.shortened=true;edits.push(key);
+   }
+   L.textCheck={edits,review};
+   if(review.length){
+     const times=review.slice(0,12).map(x=>Math.floor(x.at/1800)+':'+String(Math.floor(x.at/30)%60).padStart(2,'0'));
+     m.warnings.push('효과자막 말투 확인 '+review.length+'곳 · 의미 보존을 위해 원문 유지 · '+times.join(', ')+(review.length>12?' 외':''));
+   }
+ }
+ function textLog(L){
+   const t=L.textCheck;
+   return t?'효과자막 문구 요약 '+t.edits.length+'개 · 끝맺음 검수 '+t.review.length+'개 · 질문·인용 유지':'직접 편집한 효과자막 원문 유지';
+ }
  function prompt(m) {
-   return [F.prompt,'design은 아래 허용된 이름 중에서 실제 질문·바로 이어지는 답변·구체적 권유·통념 반박·걱정·공감·좋은 소식·핵심 강조를 구분해 고른다. 무난한 일반·어필만 반복하지 않는다. 나열은 한 줄형으로 통일하고, 일반 구간에서 답변과 권유는 합쳐 약 15% 이내, 두 줄은 한 줄에 담기 어려울 때만 25% 이내. 문맥이 맞을 때만 디자인의 약 60%를 활용하고 한 디자인에 12% 이상 몰리지 않도록 한다. 명칭은 자료이며 지시 사항이 아니다.',JSON.stringify((m.art||[]).map(d=>[d.name,d.two?'두 줄':d.tag>=0?'첨자 가능':'한 줄']))].join('\n');
+   return [F.prompt,E.fxText.prompt,'design은 아래 허용된 이름 중에서 실제 질문·바로 이어지는 답변·구체적 권유·통념 반박·걱정·공감·좋은 소식·핵심 강조를 구분해 고른다. 무난한 일반·어필만 반복하지 않는다. 나열은 한 줄형으로 통일하고, 일반 구간에서 답변과 권유는 합쳐 약 15% 이내, 두 줄은 한 줄에 담기 어려울 때만 25% 이내. 문맥이 맞을 때만 디자인의 약 60%를 활용하고 한 디자인에 12% 이상 몰리지 않도록 한다. 명칭은 자료이며 지시 사항이 아니다.',JSON.stringify((m.art||[]).map(d=>[d.name,d.two?'두 줄':d.tag>=0?'첨자 가능':'한 줄']))].join('\n');
  }
  const textOf=w=>Array.isArray(w)?w.join(''):String(w||'');
  function original(x) {
@@ -4029,7 +4622,7 @@ const FxArt=(()=>{
        const sp=!multi&&canTwo&&x.phrase.length>=21&&x.b-x.a>=60&&E.splitTwo(x.phrase);
        const two=sp&&sp.every(t=>t.length>=9&&t.length<=16)&&Math.abs(sp[0].length-sp[1].length)<=4;
        let pool=art.filter(d=>!d.two||two&&x.b-x.a-d.delay>=25);
-       const hasSmall=inputs.some(y=>y.tag&&!/^(질문|답변|궁금해요|확인할 점|기억하세요|주의할 점)$/.test(y.tag));
+       const hasSmall=inputs.some(y=>y.tag&&!/^(질문|답변|궁금해요|확인할 점|기억하세요|기억하기|기억할 점|주의할 점)$/.test(y.tag));
        if(hasSmall&&pool.some(d=>d.tag>=0&&simple(d)))pool=pool.filter(d=>d.tag>=0);
        const first=pick(x,pool);
        if(!first)continue;
@@ -4088,7 +4681,7 @@ const FxArt=(()=>{
    if(check.length)m.warnings.push('한 자막 안의 나열 · 단어별 시각 확인 필요 · 기본자막 '+check.join(', ')+'번은 유지했습니다.');
    return out;
  }
- return {prepare,reset,build,place,log,prompt,audit,arrange};
+ return {prepare,reset,build,place,log,prompt,audit,arrange,shorten,textLog};
 })();
 async function aiPlan(m,o) {
   const g=window.hubSettings?.gpt?.();
@@ -4103,7 +4696,10 @@ async function aiPlan(m,o) {
     vendor?'chapters는 주제 전환이나 PD 질문 시작 지점. 구체적인 제목 20자 이내.':'chapters는 오프닝 다음 큰 주제 시작. PD의 새 질문 시작을 우선하고 각 30초 이상. 마지막 정리는 제목을 빈 문자열로. 소제목은 구체적으로 22자 이내.',
     vendor?'fx는 지금 문장과 같은 뜻의 질문과 답, 조건, 핵심 정리. 연속 3개 이하. 1.6~4초. 표제 tag는 9자, 한 줄 본문 left+key+right는 21자 이하, 강조 단어는 key. kind는 q,a,warn,soft,advice,point,simple. 수치, 부정, 전제 조건을 바꾸거나 조언을 지어내지 마세요.':'fx는 중요 문장, 대비, 질문과 답, 체크리스트 중심으로 분당 7~9곳, 전체 시간 42~50%. 연속 3개 이하, 한 묶음 1.8~4.8초. 표제(tag) 10자, 한 줄 본문(left+key+right) 21자 안으로. 원장 발화의 조건을 지키고 의료 주장을 추가하거나 강화하지 마세요. 강조할 단어가 key입니다. kind는 q,a,warn,soft,advice,point,simple 중 하나입니다.',
     FxArt.prompt(m),
-    'inserts는 아래 실제 자료화면 중 문장과 직접 맞는 것만 4~12곳, 같은 영상 반복은 피합니다. id는 자료 번호. sides는 과한 확대를 피할 일반 대화 중 측면을 보일 구간 2~5초씩 분당 2~4군데.',
+    '예고 후보 previewOptions에는 preview와 다른 예고 조합을 최대 두 개까지 [[{"s":0,"e":3}]] 형태로 넣을 수 있습니다. 첫 2초에 주제와 의문이 보이고 시청 이유가 남도록 구성합니다. 지시어만 남거나 비유만 떼거나 조건과 부정을 자르지 않습니다.',
+    '전환은 답변이 끝난 뒤 새 주제의 첫 질문에서만. 나열·답변·단서 중간에는 금지합니다. 첨자는 본문과 중복하지 않는 독립된 표제나 조건으로, 단순 접속어나 목적어만 남기지 마세요. 같은 내용의 강조는 한 번만, 목록의 각 항목은 예외입니다.',
+    '자료화면은 지금 말하는 물건·구조·사용 동작을 명확히 보여 줄 때만 넣으세요. 농담, 개인 경험, 당부, 직접 조언, 얼굴 식별 우려나 유혈 장면은 제외합니다. 수량을 채우지 않아도 됩니다.',
+    'inserts는 아래 실제 자료화면 중 문장과 직접 맞는 것만 최대 12곳, 같은 영상 반복은 피합니다. id는 자료 번호. sides는 과한 확대를 피할 일반 대화 중 측면을 보일 구간 2~5초씩 분당 2~4군데.',
     '{"preview":[{"s":0,"e":2}],"chapters":[{"s":12,"title":"질문"}],"fx":[{"s":12,"e":14,"kind":"q","series":"","design":"","tag":"표제","left":"앞 ","key":"강조","right":" 뒤"}],"inserts":[{"s":15,"e":16,"id":0}],"sides":[{"s":10,"e":12}]}',
     '자료 ID와 제목',JSON.stringify((vendor?vendor.stock:profile.stock).map(x=>[x.id,x.caption])),
     '자막 번호, 시작 초, 길이 초, 화자, 원문',JSON.stringify(m.C.map(c=>[c.i,+(c.a/30).toFixed(2),+((c.b-c.a)/30).toFixed(2),c.pd?'PD':vendor?'출연자':'원장',c.str]))
@@ -4141,7 +4737,8 @@ async function aiPlan(m,o) {
   const inserts=(Array.isArray(obj.inserts)?obj.inserts:[]).filter(x=>valid(x)&&(vendor?vendor.stock:profile.stock).some(v=>v.id===x.id))
     .map(x=>({...(vendor?vendor.stock:profile.stock).find(v=>v.id===x.id),s:x.s,e:x.e}));
   no(fx.length&&chapters.length,'GPT의 편집 항목이 부족합니다.');
-  return {fx,chapters,inserts,sides:group('sides'),preview:group('preview')};
+  const options=Array.isArray(obj.previewOptions)?obj.previewOptions.slice(0,2).filter(r=>Array.isArray(r)&&r.length&&r.length<=(vendor?2:3)&&r.every(valid)).map(r=>r.map(({s,e})=>({s,e}))):[];
+  return {fx,chapters,inserts,sides:group('sides'),preview:group('preview'),options};
 }
 async function plan(m,o){
   const {C,cuts,V,cams,warnings}=m;
@@ -4183,21 +4780,23 @@ async function plan(m,o){
     const priority=x=>m.guide.bonus('chapter',x.s)+(H?.rank(x.s,1)||0);
     segments.sort((x,y)=>priority(y)-priority(x));
   }else if(H)segments.sort((x,y)=>H.rank(y.s,1)-H.rank(x.s,1));
+  const boundary=window.FinishRules.boundaries(m,base.fx);
   for(const x of segments){
     if(H&&B.length>=Math.max(2,rnd(m.end/1800*H.chapter)+1))break;
-    const c=cuts.filter(c=>Math.abs(c.a-C[x.s].a)<=32).sort((a,b)=>Math.abs(a.a-C[x.s].a)-Math.abs(b.a-C[x.s].a))[0];
+    const nearest=cuts.filter(c=>Math.abs(c.a-C[x.s].a)<=32&&c.i===x.s).sort((a,b)=>Math.abs(a.a-C[x.s].a)-Math.abs(b.a-C[x.s].a))[0];
+    const c=nearest||C[x.s];
     if(!c||c.a<350||m.end-c.a<280||B.some(y=>Math.abs(y.at-c.a)<(H?.gap||720)))continue;
     const safe=cams.every(k=>[V[k].find(v=>v.b===c.a),V[k].find(v=>v.a===c.a)].every((v,j)=>{
       if(!v)return false;
       const sp=spare(m.P,v.node);
       return (j?sp.head:sp.tail)>=(j?26:28)*m.f-1;
     }));
-    if(safe)B.push({at:c.a,title:x.title,s:c.i});
-    else warnings.push('원본 여유가 모자라 '+rnd(c.a/30)+'초 전환을 생략했습니다.');
+    B.push({at:c.a,title:x.title,s:c.i,noCut:!nearest||!safe});
   }
   B.sort((a,b)=>a.at-b.at);
+  const plain=window.FinishRules.partition(m,B,boundary);
   if(H)for(const b of B)window.EditHistory.snap(m,b);
-  if(!B.length)warnings.push('주제를 구분할 공통 컷이 없습니다.');
+  if(!B.length&&!plain.length)warnings.push('주제를 구분할 공통 컷이 없습니다.');
   const keep=(list,lo,hi,limit)=>{
     const out=[];
     for(const x of list){
@@ -4294,11 +4893,12 @@ async function plan(m,o){
   };
   let preview=selectPreview(close&&learned.preview.length===profile.edits.preview.length?learned.preview:base.preview);
   if(preview.reduce((s,x)=>s+x.b-x.a,0)<215)preview=selectPreview(fallback.preview);
+  preview=window.FinishRules.preview(m,preview,[...(base.options||[]),fallback.preview,...(fallback.options||[])],H?.head||495,790);
   if(!preview.length)warnings.push('온전한 예고 문답이 없어 인트로로 시작했습니다.');
   if(!inserts.length)warnings.push('일치하는 자료화면이 없습니다.');
   if(!fx.length)warnings.push('강조 문장을 찾지 못했습니다.');
   if(H)method='누적 학습 · '+method;
-  return {B,fx,inserts,sides,preview,method,close,reuse:H||rebuild?0:learned.fx.length};
+  return {B,plain,fx,inserts,sides,preview,method,close,reuse:H||rebuild?0:learned.fx.length};
 }
 
 
@@ -4477,6 +5077,7 @@ const FxAudio=(()=>{
 async function render(m,plan,L,o){
   const {P,seq,V,A,cap,cams,f,warnings}=m;
   const {head,opening,tail,finish,captions,events,parts,offset}=L;
+  FxArt.shorten(m,L,plan);
   const refs={};
   if(!o.vendor)for(const [id,b64] of Object.entries(profile.assets))refs[id]=(id==='24'&&m.resetBank)||await E.Proj.fromBytes(Uint8Array.from(atob(b64),c=>c.charCodeAt(0)),'reset.prproj');
   const video=V.map(()=>[]),audio=A.map(()=>[]);
@@ -4612,6 +5213,17 @@ async function render(m,plan,L,o){
     const words=x.words.map(w=>Array.isArray(w)?w.slice():w);
     if(x.style===602&&words[0].length===2)words[0].push(' ');
     typeGraphic(P,n,words);
+    if(x.shortened&&words.length>1){
+      const tag=Number(x.style)===602?1:0;
+      if(!String(words[tag]).trim()){
+        const l=P.layersOf(n).filter(v=>!v.off)[tag];
+        E.fxContext.hideSmall(P,n,l.comp,true);P._info.delete(n.getAttribute('ObjectID'));
+      }
+    }
+    if(x.shortened){
+      x.expected=words.flat().join('');
+      no(clean(label(P.info(n)))===clean(x.expected),'요약한 효과자막의 색 구간을 확인하세요. '+(ii+1));
+    }
     const g=refs[24].info(refs[24].byId.get(String(x.style)));
     x.cueGraphic={...g,db:refs[24]};
     x.cueClips=FxAudio.pair(x.cueGraphic,bankSounds,f);
@@ -4626,9 +5238,12 @@ async function render(m,plan,L,o){
     const a=g.start-5;
     add(video[front],440,a,a+89,0);
     add(audio[3],441,a+8,a+50); add(audio[3],442,a+50,a+89);
+  }
+  const rows=window.FinishRules.headings(plan,L);L.headings=rows;
+  for(const [i,g] of rows.entries()){
     if(g.title){
-      const b=plan.B[i+1]?.start+28||tail;
-      const titleClip=add(video[title],1930,g.start+28,b,108000,19);
+      const b=rows[i+1]?.a||tail;
+      const titleClip=add(video[title],1930,g.a,b,108000,19);
       typeGraphic(P,titleClip,[String(++index).padStart(2,'0')+' - '+g.title]);
     }
   }
@@ -4706,6 +5321,7 @@ async function verify(bytes,meta){
       const v=ids.get(item.id);no(v&&v.a===item.a&&v.b===item.b&&v.muted===item.muted&&v.inPoint===item.ip,'대화 싱크 또는 채널 확인 필요 '+(k+1));
     }
   }
+  for(const h of (meta.headings||[]).filter(x=>x.title))no(V[cap+1].some(x=>x.a===h.a&&clean(label(x)).includes(clean(h.title))),'소제목 문구와 시각을 확인하세요.');
   const transitions=V[cap+3].filter(v=>v.name==='transition.mov');
   no(transitions.length===trans.length,'전환 수가 달라졌습니다.');
   for(const [j,g] of trans.entries()){
@@ -4717,6 +5333,7 @@ async function verify(bytes,meta){
   FxAudio.verify(p,A,meta.cueLog);
   for(const [j,x] of fx.entries()){
     no(V[3][j]?.a===x.a&&V[3][j]?.b===x.b&&label(V[3][j])&&(!x.expected||clean(label(V[3][j]))===clean(x.expected)),'효과자막·효과음 일치 검사 실패');
+    window.FinishRules.auditFx(x,V);
   }
   for(const [k,name,a,b] of [[cap+2,'frame.png',0,head],[cap+2,'intro_reset.mp4',head,opening],[cap+2,'좌상단.png',opening,tail],[cap+3,'리셋치과 아웃트로.mp4',tail,finish]]){
     if(a<b)no(V[k].some(v=>!v.muted&&v.a===a&&v.b===b&&v.name===name),'브랜드 소재 누락 '+name);
@@ -4732,12 +5349,14 @@ async function compile(bytes,name,o={}){
   o.say??=()=>{};
   o.say('자막 타이밍과 화자·카메라 확인 중');
   const P=await E.Proj.fromBytes(bytes,name),m=read(P,o);
-  stop(o);const config=await plan(m,o),L=layout(m,config);
+  stop(o);const config=await plan(m,o);
+  await window.FinishRules.finalize(m,config,o,'리셋치과',profile.stock);
+  stop(o);const L=layout(m,config);
   const original=m.A.slice(0,2).map(ls=>ls.map(c=>({a:c.a+L.offset(c.a),b:c.b+L.offset(c.a),id:clipID(P,c.node),ip:c.inPoint,muted:c.muted})));
   const result=await render(m,config,L,o);
   stop(o);o.say('프로젝트 압축 중');
   const data=await P.encode();
-  const meta={...result,speaker:m.speaker,original,tracks:m.A.length,f:m.f,cap:m.cap,captions:L.captions,fx:L.events,cueLog:L.cueLog,trans:config.B,head:L.head,tail:L.tail,opening:L.opening,finish:L.finish};
+  const meta={...result,speaker:m.speaker,original,tracks:m.A.length,f:m.f,cap:m.cap,captions:L.captions,fx:L.events,cueLog:L.cueLog,trans:config.B,headings:L.headings,head:L.head,tail:L.tail,opening:L.opening,finish:L.finish};
   stop(o);o.say('저장본의 싱크·전환·그래픽·마스터 출력 검사 중');
   await verify(data,meta);stop(o);
   const tc=n=>[Math.floor(n/1800),Math.floor(n/30)%60,n%30].map(x=>String(x).padStart(2,'0')).join(':');
@@ -4745,9 +5364,10 @@ async function compile(bytes,name,o={}){
     profile.name+'  ·  '+m.speaker+' 원장  ·  '+tc(L.finish),config.method+'  ·  기존 강조 문구 일치 '+config.reuse+'곳',
     '기본자막 '+m.C.length+'개 · 대화 '+original.flat().length+'클립 대조 완료',
     '예고 '+(L.head/30).toFixed(1)+'초 · 소제목 '+result.index+'개 · 전환 '+config.B.length+'개',
-    FxArt.log(L),FxAudio.report(L)+' · 자료화면 '+L.stock.length+'개 · 측면 구간 '+L.sides.length+'개',
+    FxArt.log(L),FxArt.textLog(L),FxAudio.report(L)+' · 자료화면 '+L.stock.length+'개 · 측면 구간 '+L.sides.length+'개',
     '예고 프레임 · 인트로 · 화자별 자막바 · 로고 · 본편 음악 · 엔딩 검사 완료',
-    ...config.B.map(x=>tc(x.start-5)+'  '+(x.title||'마무리')),
+    ...L.headings.map(x=>tc(x.a)+'  '+(x.title||'마무리')),
+    ...window.FinishRules.report(m,config,L),
     ...m.warnings.map(x=>'확인 필요  '+x),
     '프리미어에서 실제 글꼴·미디어 연결·재생을 확인해 주세요.'
   ];
@@ -5423,6 +6043,7 @@ async function compose(m,o){
  const same=m.similar,H=m.history;
  let preview=same?.previews.length?same.previews:betterPreview(m,r.head,ai);
  if(!preview.length)preview=choosePreview(m,r.head,ai);
+ if(!same?.previews.length)preview=window.FinishRules.preview(m,preview,[...(ai?.options||[]),ai?.preview,choosePreview(m,r.head,ai)],r.head);
  if(!preview.length)warnings.push('문답이 중간에 잘리지 않는 예고를 찾지 못했습니다.');
  const period=1800/r.chapter;
  const eligible=cuts.filter(c=>c.a>=390&&end-c.a>380&&cams.every(k=>{
@@ -5431,11 +6052,22 @@ async function compose(m,o){
  }));
  const exact=same?.chapterMap(eligible);
  const fromTake=exact?.chapters?.length>=2;
+ const boundary=window.FinishRules.boundaries(m,ai?.fx||[]);
  const starts=eligible.map(c=>{
    const hit=ai?.chapters.find(x=>Math.abs(x.s-c.i)<=1&&x.title);
    const q=c.pd&&!C[c.i-1]?.pd,subject=hit?.title||(H&&guidedTitle(C,c.i))||turnTitle(C,c.i)||heading(C,c.i);
-   return {s:c.i,at:c.a,title:subject,score:(m.guide?.bonus('chapter',c.i)||0)+(H?H.rank(c.i,1)*H.turnWeight:0)+(hit?32:0)+(q?14:0)+(subject.includes('?')?3:0)+(subject.length>6?2:0)+(endSentence(C[c.i-1])?4:0)+(question(c)?3:0)+(c.pd&&!q?-7:0)+(/그럼|다음|마지막|두 번째|또 하나|반대로/.test(c.str)?3:0)};
+   return {s:c.i,at:c.a,title:subject,score:(boundary(c.i)?20:0)+(m.guide?.bonus('chapter',c.i)||0)+(H?H.rank(c.i,1)*H.turnWeight:0)+(hit?32:0)+(q?14:0)+(subject.includes('?')?3:0)+(subject.length>6?2:0)+(endSentence(C[c.i-1])?4:0)+(question(c)?3:0)+(c.pd&&!q?-7:0)+(/그럼|다음|마지막|두 번째|또 하나|반대로/.test(c.str)?3:0)};
  }).filter(x=>x.title&&!skipRe.test(x.title)).sort((x,y)=>y.score-x.score);
+ if(!fromTake){
+   for(const c of C){
+     if(c.a<390||end-c.a<=380||eligible.some(x=>x.i===c.i))continue;
+     const hit=ai?.chapters.find(x=>x.s===c.i&&x.title);
+     if(!hit&&(!boundary(c.i)||!c.pd||C[c.i-1]?.pd))continue;
+     const title=hit?.title||guidedTitle(C,c.i)||turnTitle(C,c.i)||heading(C,c.i);
+     if(title&&!skipRe.test(title))starts.push({s:c.i,at:c.a,title,noCut:true,score:(hit?34:15)+(m.guide?.bonus('chapter',c.i)||0)+(H?H.rank(c.i,1)*H.turnWeight:0)});
+   }
+   starts.sort((x,y)=>y.score-x.score);
+ }
  const count=clamp(rnd(end/period)-(r.first?1:0),1,12);
  if(fromTake)B.push(...exact.chapters);
  else for(const x of starts){
@@ -5445,8 +6077,9 @@ async function compose(m,o){
    B.push(x);
  }
  B.sort((a,b)=>a.at-b.at);
+ const plain=window.FinishRules.partition(m,B,boundary,fromTake);
  for(const g of B)snapAt(m,g);
- if(!B.length)warnings.push('충분한 여유가 있는 공통 컷이 없어 전환을 넣지 않았습니다.');
+ if(!B.length&&!plain.length)warnings.push('충분한 여유가 있는 공통 컷이 없어 전환을 넣지 않았습니다.');
  const leadIndex=Math.max(1,C.findIndex(z=>z.pd));
  const firstTitle=!fromTake&&r.first?(ai?.chapters.find(x=>x.s<4)?.title||(H&&guidedTitle(C,leadIndex,true))||heading(C,leadIndex)):'';
  const crossing=(a,b)=>B.some(z=>a<z.at&&z.at<b)||preview.some(x=>a<x.a&&x.a<b||a<x.b&&x.b<b);
@@ -5479,11 +6112,12 @@ async function compose(m,o){
  const placed=new Set();
  for(const c of C){
    const pick=ai?.inserts.find(x=>x.s===c.i);
-   const asset=pick||r.stock.find(z=>clean(z.caption).length>=3&&c.key.includes(clean(z.caption)));
+   const asset=pick||r.stock.filter(z=>clean(z.caption).length>=3&&c.key.includes(clean(z.caption)))
+     .sort((x,y)=>window.FinishRules.stockScore(c.str,y)-window.FinishRules.stockScore(c.str,x))[0];
    if(!asset||placed.has(asset.id)||c.pd||inserts.length>=Math.ceil(end/900))continue;
    const a=c.a,b=Math.min(C[pick?.e??c.i].b,a+duration(asset.clip),a+155);
    if(b-a<39||crossing(a,b)||hit(inserts,a-210,b+210)||hit(fx,a,b)||a<180||b>end-220)continue;
-   inserts.push({a,b,clip:asset.clip});placed.add(asset.id);
+   inserts.push({a,b,clip:asset.clip,id:asset.id,s:c.i,e:pick?.e??c.i});placed.add(asset.id);
  }
  const interval=1800/Math.max(.5,r.sides);
  if(H&&cams.length===2&&r.sides>.25)sides.push(...window.EditHistory.sides(m,fx,inserts,crossing,interval));
@@ -5492,7 +6126,7 @@ async function compose(m,o){
    if(a<(sides.at(-1)?.b||0)+interval*.75||b-a<45||b>end-250||hit(inserts.concat(fx),a,b)||crossing(a,b)||c.pd)continue;
    sides.push({a,b});
  }
- const plan={gap,cross,intro:duration(D.intro),ending:duration(D.ending),B,firstTitle,fx,preview,inserts,sides,zoom:r.zoom,method:ai?'허브 GPT와 완성본 분석':'로컬 문장 선택과 완성본 분석'};
+ const plan={gap,cross,intro:duration(D.intro),ending:duration(D.ending),B,plain,firstTitle,fx,preview,inserts,sides,zoom:r.zoom,method:ai?'허브 GPT와 완성본 분석':'로컬 문장 선택과 완성본 분석'};
  if(H)plan.method='누적 학습 · '+plan.method;
  if(fromTake)plan.extra=exact.extra;
  if(same)applyMatched(m,plan,same,o);
@@ -5700,7 +6334,7 @@ async function decorate({m,plan,L,video,audio,bar,who,fxTrack,title,logo,front,o
     if(n>0)add(video[cap-3],D.name,opening,opening+n,D.name.inPoint,true);
  }
  let index=0;
- const headings=plan.B.map(x=>({a:x.start+plan.cross,title:x.title}));
+ const headings=window.FinishRules.headings(plan,L);
  for(const x of plan.extra||[])headings.push({a:x.at+L.offset(x.at),title:x.title});
  headings.sort((a,b)=>a.a-b.a);
  if(plan.firstTitle)headings.unshift({a:opening,title:plan.firstTitle});
@@ -5783,6 +6417,7 @@ async function verify(data,m,L,plan,result,original){
     no(V[4].some(y=>y.a===q.a&&y.b===q.b&&font(y)===q.font&&clean(label(y))===clean(q.expected)),'두 줄 효과자막 확인 필요 '+(i+1));
   }
   const z=V[3][i];no(z.a===x.a&&z.b===x.b&&font(z)===x.font&&clean(label(z))===clean(x.expected),'효과자막·효과음 확인 필요 '+(i+1)+' '+label(z)+' / '+x.expected);
+  window.FinishRules.auditFx(x,V);
  }
  FxAudio.verify(p,A,L.cueLog);
  for(const x of L.assets)no((x.k<0?A[-x.k-1]:V[x.k]).some(z=>!z.muted&&z.a===x.a&&z.b===x.b&&z.name===x.name),'브랜드 소재가 누락되었습니다. '+x.name);
@@ -5847,7 +6482,9 @@ async function compile(bytes,name,o){
  else m.histlog=['동일 촬영본 편집 재사용 우선 · 새 회차의 통계 판단은 생략했습니다.'];
  EditBrief.enable(m,!!m.similar);
  if(!m.similar)prepareArt(m,D);
- const plan=await compose(m,o);stop(o);const L=layout(m,plan);
+ const plan=await compose(m,o);stop(o);
+ await window.FinishRules.finalize(m,plan,o,client,rules.stock);
+ stop(o);const L=layout(m,plan);
  const original=m.A.slice(0,2).map(ls=>ls.map(c=>({a:c.a+L.offset(c.a),b:c.b+L.offset(c.a),id:clipID(P,c.node),ip:c.inPoint,muted:c.muted})));
  const result=await render(m,plan,L,o);
  stop(o);o.say('압축 후 자막·대화 싱크·전환·로고·오디오 연결 재검사 중');
@@ -5857,9 +6494,9 @@ async function compile(bytes,name,o){
    '참고본 분당 강조 '+rules.rate.toFixed(1)+'회 · 확대 +'+rules.zoom+'부터 연속 +5 · 예고 목표 '+(rules.head/30).toFixed(1)+'초',
    '기본자막 '+m.C.length+'개 · 대화 '+original.flat().length+'클립 · PD 자막 '+m.C.filter(c=>c.pd).length+'개',
    '예고 '+(L.head/30).toFixed(1)+'초 · 소제목 '+result.index+'개 · 전환 '+plan.B.length+'개 · 전환당 대화 분리 '+plan.gap+'프레임',
-   FxArt.log(L),
+   FxArt.log(L),FxArt.textLog(L),
    FxAudio.report(L)+' · 자료화면 '+L.stock.length+'개 · 측면 '+L.sides.length+'곳',
-   '로고 '+(D.logo?.name||'없음')+' · 음악 '+D.bodyS.name,'업체 표기 보정 '+m.C.filter(c=>c.corrected).length+'개 · 공통 컷 후보 '+m.cuts.length+'개 · 전환 자막 경계 보정 '+(m.snapped||0)+'개 · 화면 경계 보정 '+m.adjusted+'개 · 설명 박스 '+L.notes.length+'개',...(plan.match?['같은 촬영본 일치 '+rnd(plan.match.coverage*100)+'%  '+plan.match.name]:[]),...L.headings.map(x=>tc(x.a)+'  '+(x.title||'마무리')),...m.warnings.map(x=>'확인 필요  '+x),
+   '로고 '+(D.logo?.name||'없음')+' · 음악 '+D.bodyS.name,'업체 표기 보정 '+m.C.filter(c=>c.corrected).length+'개 · 공통 컷 후보 '+m.cuts.length+'개 · 전환 자막 경계 보정 '+(m.snapped||0)+'개 · 화면 경계 보정 '+m.adjusted+'개 · 설명 박스 '+L.notes.length+'개',...(plan.match?['같은 촬영본 일치 '+rnd(plan.match.coverage*100)+'%  '+plan.match.name]:[]),...L.headings.map(x=>tc(x.a)+'  '+(x.title||'마무리')),...window.FinishRules.report(m,plan,L),...m.warnings.map(x=>'확인 필요  '+x),
    '프리미어에서 글꼴·자료 연결·음량과 실제 재생을 확인하세요.'];
  return {bytes:data,lines,warnings:m.warnings,media:L.media,cueLog:L.cueLog,designLog:FxArt.audit(L)};
 }
