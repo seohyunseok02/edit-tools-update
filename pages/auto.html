@@ -2498,6 +2498,251 @@ function relinkFonts(P, map) {
   return { layers, skipped, count };
 }
 const Engine = { __pts: (S, n, W, H) => { const g = gfxOf(S, n); return g.layers.map(L => { const q = xyOf(L.pos); return gfxFwd(g, q[0], q[1], W, H); }); }, TICKS, relinkFonts, hubGpt, cutCompare, splitTwo,showGuide, ST, subtimeDiff, subtimeLearned, learnSubtimeFromProject, unzipEntry, cutTimes, runTiming, parseCaptionXml, parseVrew, energyEnvelope, estimateOffset, alignEojeol, ruleSegments, checkSegments, timeSegments, writeCaptionXml, srtOf, tcOf, analyzeChapterTpl, readTransStyle, buildChapters, Proj, analyzeMid, analyzeShorts, transcript, buildShort, addMarker, addVideoTrack, layerTexts, baseName, sec, fbText, spokenLines, hookLen, analyzeTemplate, learnStyle, mergeStyles, buildFx, lcsAlign, analyzeExtractTpl, buildExtract, foreignMedia, guessTplFolder, cleanFolder, fixMediaPaths, buildHighlight, buildBrand, brandKit, fxRules, fxRuleCheck, fxRuleApply, capTrim, unitFix, capFixPrompt, capApplyFix, capXml, gptUrl, gptSetup, buildCut, CUT_STRENGTH, cutVoices, cutUnits, cutRules, cutKeep, cutBoundaries, docxText, readTranscript, layerX };
+/* FX_CONTEXT_BEGIN — 효과자막 편집기와 자동 완편에서 같은 단위로 디자인을 선택한다. */
+Engine.fxContext = (() => {
+  'use strict';
+  const norm = t => String(t ?? '').normalize('NFC').toLowerCase().replace(/[^가-힣a-z0-9]/g,'');
+  const prompt = '앞뒤 세 줄을 읽고 대목의 역할에 맞는 디자인을 선택한다. 일반 구간은 같은 디자인 연속 사용을 피한다. 예외가 우선한다. 한 제품의 첫째·둘째·셋째 장점, 오늘 다룰 주제(예: 준비하기 / 도움 받기 / 관리법)처럼 병렬인 목록은 항목마다 별도 시간과 문구로 한 개씩 빠짐없이 제안하되 design은 모두 똑같이, series는 묶음마다 고유한 같은 문자열로 준다. 연속 수·간격·사용 횟수는 이때 묶음 하나로 센다. 항목들을 한 자막으로 합치거나 번호만 따로 떼지 않는다. 다른 주제, 문답, 일반 설명에는 series를 비운다. 자막 한 줄 안의 항목들을 임의 시간으로 쪼개지 않는다.';
+  // 회차가 확실한 경우만 하나로 집계한다. 저장된 원본과 수동 수정 이력은 보존한다.
+  function parts(archive) {
+    const chosen = new Map();
+    for (const [file, p] of Object.entries(archive || {})) {
+      if (!p || !Array.isArray(p.examples)) continue;
+      const name = String(p.file || file).normalize('NFC').split(/[\\/]/).pop();
+      const date = name.match(/(?:^|\D)(2\d(?:0[1-9]|1[012])(?:0[1-9]|[12]\d|3[01]))(?!\d)/)?.[1];
+      const rank = name.match(/(?:^|[^\d])(\d{1,2})\s*(순위|회차)/);
+      const key = date && rank ? [date,+rank[1],rank[2],/브이로그|vlog/i.test(name)].join('/') : file;
+      const score = (/최종|납품/.test(name)?6:/하이라이트|완성본|종합편집/.test(name)?5:/소제목/.test(name)?4:/맞춤법/.test(name)?3:/효과자막/.test(name)?2:1)
+        + Math.min(.9, (Number(name.match(/(?:_v|수정\s*|_)(\d{1,2})차?(?:\.prproj|$)/i)?.[1])||0)/100) + (p.examples.length ? 10 : 0);
+      if (!chosen.has(key) || chosen.get(key).score <= score) chosen.set(key,{score,p:p.file?p:{...p,file}});
+    }
+    return [...chosen.values()].map(x=>x.p);
+  }
+  const ords = ['첫','두','세','네','다섯','여섯','일곱','여덟','아홉','열'];
+  const ordinal = /^(?:(?:그리고|그다음|그럼|자|이제|또|마지막으로|오늘은|장점은|단점은|우선)\s*[,，]?\s*)*(?:(첫|두|둘|세|셋|네|넷|다섯|여섯|일곱|여덟|아홉|열|10|[1-9])\s*(?:번\s*째|째)|([①-⑩])|(10|[1-9])\s*[.)、](?!\d))\s*(?:로는|로|는|가|은|의)?\s*[.、,，:)]?\s*/;
+  function marker(str) {
+    const m = str.match(ordinal);
+    if (!m) return null;
+    const n = m[2] ? m[2].charCodeAt(0)-9311 : Number(m[3]||m[1]) || ({둘:2,셋:3,넷:4})[m[1]] || ords.indexOf(m[1])+1;
+    return {n,rest:str.slice(m[0].length).trim(),title:m[0].trim()};
+  }
+  const open = /^(?:(?:자|그럼|그래서|그런데|이제|오늘(?:은|은요)?|이번\s*(?:시간|영상)(?:에는|은|에)?|오늘\s*다룰\s*주제는|우선|먼저|그리고|또는|다음으로|마지막으로|마지막은|또)\s*[,，:]?\s+)+/;
+  const closer = /\s*(?:에\s*대해(?:서)?|에\s*관해(?:서)?|을|를|까지)?\s*(?:한번\s*|함께\s*|자세히\s*|같이\s*)*(?:알아보|알아볼|살펴보|살펴볼|다뤄보|다룰|소개해|소개할|말씀드리|말씀드릴|정리해|정리할|얘기해|이야기해|알려드리|알려드릴)[^?？]{0,15}$/;
+  const intro = /오늘(?:은|의|저희|다룰|알아볼|영상)|이번(?:영상|시간)|다룰주제|알아볼내용|소개할|가지(?:를|는|의|입니다|인데|예요)|장점은|단점은|방법은|목차는/;
+  const connector = /^(?:그리고|또는|그다음|다음으로|마지막으로|끝으로|또)\s*/;
+  const boundary = /[?？]|^(?:근데|그런데|하지만|반면에|한편|다른\s*주제|다음\s*질문|안녕하세요|감사합니다|구독|그렇죠|맞습니다|네[,. ]|아니요)/;
+  const plain = t => t.replace(open,'').replace(closer,'').replace(/[,，·: ]+$/,'').trim();
+  const action = s => /[가-힣]기(?:와|랑|하고|도|를|에|까지)?[,，. ]*$/.test(s);
+  const topic = s => s.length>=2 && s.length<=23 && !/(?:습니다|입니다|해요|아요|어요|지요|거든요|잖아요|는데요|하죠|는데|하면|때문에|하니까|해서|있고|대한|위한|어떤|관련된|하는|해야 할|했을 때|할 때|[?!。])$/.test(s);
+  const unfinished = s => /(?:사이에|에 대한|때문에|아니라|이라면|해야 할|는 경우|[가-힣](?:은|는|가|을|를|와|과))[, ]*$/.test(s) && !/(?:효과|결과|치과|평가|신경과|예방과)$/.test(s);
+  // C는 이미 정렬된 대사이다. 시간 단위는 30fps이며 실제 컷이나 오디오는 수정하지 않는다.
+  function groups(C, hints=[], breaks=[]) {
+    const text = C.map(c=>String(c.str||'').trim());
+    const cuts = new Set(breaks.map(z=>z.s));
+    const hard = (i) => i<=0 || cuts.has(i) || C[i].pd!==C[i-1].pd || C[i].speaker!==C[i-1].speaker ||
+      C[i].a-C[i-1].b>36 || breaks.some(z=>z.at>C[i-1].a && z.at<=C[i].a);
+    const used = new Set(), result=[];
+    function add(rows,reason) {
+      if (rows.length<2 || rows.some(({s,e},j)=>!C[s] || !C[e] || s>e || (j && s<=rows[j-1].e) ||
+        C[e].b-C[s].a<12 || C[e].b-C[s].a>180 || breaks.some(z=>C[s].a<z.at && z.at<C[e].b))) return false;
+      const first=rows[0].s, last=rows.at(-1).e;
+      const questions=reason==='순서' && rows.every(r=>/[?？]$/.test(text[r.e]));
+      for(let i=first;i<=last;i++) if(used.has(i) || (i>first && hard(i)) ||
+        (boundary.test(text[i])&&!(questions&&rows.some(r=>r.e===i))))return false;
+      for(let i=first;i<=last;i++)used.add(i);
+      const id=reason+'-'+first;
+      result.push(rows.map(x=>({...x,series:id})));
+      return true;
+    }
+    const marks=text.map(marker);
+    for(let i=0;i<C.length;i++) {
+      if(!marks[i] || used.has(i))continue;
+      const rows=[];
+      for(let j=i;j<C.length;j++) {
+        if(j>i && (hard(j) || boundary.test(text[j]) || j-rows.at(-1).e>6 || C[j].a-C[rows.at(-1).e].b>390))break;
+        if(!marks[j])continue;
+        if(marks[j].n!==marks[i].n+rows.length)break;
+        const r=marks[j].rest;
+        let e=j;
+        if(!r || unfinished(r) || /^(?:(?:이\s*)?(?:제품의\s*)?(?:장점|이유|단점|방법|특징|포인트|주제|효과|단계)(?:은|는|이|가|으로)?)[,.: ]*$/.test(r)) {
+          if(!C[j+1]||marks[j+1]||hard(j+1)||boundary.test(text[j+1].replace(/[?？]$/,'')))break;
+          e++;
+        }
+        if(unfinished(text[e])&&e>j)break;
+        rows.push({s:j,e});j=e;
+      }
+      add(rows,'순서');
+    }
+    // 명시적인 소개 문맥과 나열형 표현을 함께 요구한다. 마무리 문장만 따로 뜨지 않게 한다.
+    for(let i=0;i<C.length;i++) {
+      if(used.has(i)||marks[i]||!intro.test(norm(text[i])))continue;
+      const rows=[]; let parallel=0,links=0,closed=false;
+      for(let j=i;j<Math.min(i+9,C.length);j++) {
+        const v=text[j], t=plain(v);
+        if(used.has(j)||marks[j]||(j>i&&hard(j))||boundary.test(v))break;
+        if(closer.test(v))closed=true;
+        if(!t || /^(?:오늘(?:은|의)?|이번\s*(?:시간|영상)(?:에는|은|에)?|.*(?:가지(?:를|는|입니다|인데요)?|장점은|단점은|방법은|주제는|내용은|목차는|소개할\s*내용은))[,.: ]*$/.test(v)) {
+          if(closed && rows.length)break;
+          if(j===i)continue;
+          break;
+        }
+        if(!topic(t))break;
+        rows.push({s:j,e:j,body:t});
+        if(action(t))parallel++;
+        if(connector.test(v)||/[,，·]$/.test(v))links++;
+        if(closed)break;
+      }
+      if((parallel>=2 && (parallel===rows.length||closed||links)) || (closed && (links||rows.length>=3&&rows.every(z=>z.body.length<=12&&!unfinished(z.body)))) || (links>=2&&rows.length>=3))add(rows,'주제');
+    }
+    // GPT는 의미상 병렬인 목록만 보완한다. 이름이 같아도 떨어진 장면은 묶지 않는다.
+    const ordered=hints.filter(x=>x&&Number.isInteger(x.s)&&Number.isInteger(x.e)&&C[x.s]&&C[x.e]&&x.s<=x.e).slice().sort((x,y)=>x.s-y.s);
+    let pending=[], key='';
+    function flush() {
+      if(pending.length>=2 && pending.length<=10 && pending.every(x=>!marks[x.s]) &&
+        pending.every(x=>!['q','a'].includes(x.kind)) && pending.every(x=>x.e-x.s<=2)) add(pending.map(x=>({s:x.s,e:x.e})),'병렬');
+      pending=[];
+    }
+    for(const x of ordered) {
+      const id=typeof x.series==='string'?x.series.trim().slice(0,48):'';
+      if(!id || /^(?:null|none|false|0|-|없음)$/i.test(id) || id!==key || (pending.length && pending.at(-1).e+1!==x.s))flush();
+      if(id&&!/^(?:null|none|false|0|-|없음)$/i.test(id))pending.push(x);
+      key=id;
+    }
+    flush();
+    return result.sort((a,b)=>a[0].s-b[0].s);
+  }
+  function arrange(C, items, hints=[], breaks=[], allowed=()=>true) {
+    const out=items.map(x=>({...x,series:''}));
+    for(const rows of groups(C,hints,breaks)) {
+      const next=rows.map(r=>{
+        const {s,e,series}=r,a=C[s].a,b=C[e].b, exact=hints.find(x=>x.s===s&&x.e===e);
+        const raw=C.slice(s,e+1).map(c=>c.str).join(' ').trim(), phrase=r.body||raw;
+        if(!allowed(a,b,s,e) || /100\s*%|완치|부작용\s*없/.test(raw))return null;
+        const use=exact && (exact.phrase||exact.main) && !r.body && (!marker(raw)||marker(exact.phrase||exact.main)||marker(exact.tag||''));
+        const v=use ? {...exact,phrase:exact.phrase||exact.main} : {phrase,main:phrase,tag:'',kind:'point',design:exact?.design};
+        if(!v.phrase.trim()||v.phrase.length>27)return null;
+        return {...v,s,e,a,b,series};
+      });
+      if(next.some(z=>!z))continue;
+      const clash=x=>next.some(z=>x.s<=z.e && z.s<=x.e);
+      if(out.some(x=>clash(x)&&x.editor))continue;
+      for(let j=out.length-1;j>=0;j--)if(clash(out[j]))out.splice(j,1);
+      out.push(...next);
+    }
+    return out.sort((x,y)=>x.s-y.s);
+  }
+  // 한 기본자막 안에 나열된 경우에만 프로젝트의 실제 단어 시각을 읽는다.
+  // 원본 자막 시간은 유지하고 내부의 효과자막 경계만 만든다. 균등 분할은 하지 않는다.
+  function inline(C,items,words,allowed=()=>true,review=()=>{}) {
+    const out=items.slice();
+    for(const [i,c] of C.entries()) {
+      const v=c.str.trim();
+      if(!allowed(c.a,c.b,i,i)||v.length<8||/100\s*%|완치|부작용\s*없/.test(v))continue;
+      const numbered=!!marker(v);
+      let phrases;
+      if(numbered) {
+        phrases=v.split(/\s+(?=(?:두|둘|세|셋|네|넷|다섯|여섯|[2-9])\s*(?:번\s*)?째|[②-⑩]|[2-9][.)](?!\d))/).map(t=>t.replace(/[,，· ]+$/,''));
+        const marks=phrases.map(marker);
+        if(phrases.length<2 || marks.some((m,j)=>!m?.rest||m.n!==marks[0].n+j))continue;
+      }else{
+        if(!intro.test(norm(v))||!closer.test(v))continue;
+        const core=plain(v);
+        phrases=core.split(/\s*[,，·]\s*|(?<=하기|받기|보기|두기|찾기|먹기|쓰기|기기|걷기|열기|닫기|주기|들기|잡기|씻기|리기|키기)\s+/).map(t=>t.trim()).filter(Boolean);
+        if(phrases.length<3||!phrases.every(topic))continue;
+      }
+      if(phrases.length>8||phrases.some(t=>t.length>27))continue;
+      const overlaps=x=>x.s<=i&&x.e>=i;
+      if(out.some(x=>overlaps(x)&&(x.series||x.editor)))continue;
+      const fail=()=>review(i);
+      let seq;
+      try {seq=words(i)||[];} catch(e){fail();continue;}
+      const starts=new Map();let heard='';
+      for(const z of seq)if(norm(z.w)){starts.set(heard.length,z.a);heard+=norm(z.w);}
+      if(!heard || heard!==norm(v)){fail();continue;}
+      const times=[c.a];let cursor=0;
+      for(const [k,phrase] of phrases.entries()){
+        const at=heard.indexOf(norm(phrase),cursor);
+        if(at<0)break;
+        if(k)times.push(starts.get(at));
+        cursor=at+norm(phrase).length;
+      }
+      times.push(c.b);
+      if(times.length!==phrases.length+1 || times.some((t,j)=>!Number.isFinite(t)||j&&(t-times[j-1]<15||t-times[j-1]>180))){fail();continue;}
+      for(let j=out.length-1;j>=0;j--)if(overlaps(out[j]))out.splice(j,1);
+      phrases.forEach((phrase,k)=>out.push({s:i,e:i,a:times[k],b:times[k+1],inner:true,first:k===0,last:k===phrases.length-1,phrase,main:phrase,series:'발화-'+i,kind:'point',tag:''}));
+    }
+    return out.sort((x,y)=>x.a-y.a);
+  }
+  function role(name) {
+    const t=norm(name);
+    for(const [re,key] of [[/질문|question/,'q'],[/답변|answer/,'a'],[/부정|금지|경고/,'warn'],[/권유|추천/,'advice'],[/고객|환자|인용/,'quote'],
+      [/분노|화남|반전/,'rebut'],[/우울|소심|아쉬움/,'sad'],[/무거운|심각/,'grave'],[/행복|기쁨|희망/,'happy'],[/감성|공감/,'soft'],
+      [/어필|강조|핵심/,'appeal'],[/장난|웃음|재미/,'fun'],[/일반|기본/,'normal'],[/심플|포인트|한줄/,'simple']])if(re.test(t))return key;
+    return 'neutral';
+  }
+  function intent(C,x) {
+    const v = C.slice(x.s,x.e+1).map(z=>z.str).join(' '), t=norm(v), prev=C[x.s-1], before=norm(C.slice(Math.max(0,x.s-3),x.s).map(z=>z.str).join(' '));
+    if(x.series) return /[?？]$/.test(v)?'q':/장점|좋은점|이점|어떤점이좋/.test(before.slice(-42)+t)?'happy':'normal';
+    if(/[?？]$/.test(v)||/(인가요|일까요|할까요|있나요|없나요|맞나요|되나요|어떤가요|뭔가요)$/.test(t))return 'q';
+    if(/[“‘"「].+[”’"」]/.test(v)||/환자분들?이.*(하시|물어|말씀)/.test(t))return 'quote';
+    if(/금지|피하세요|하면안|하지마[세시]|절대로|주의하|주의할|조심하|위험합|하지않는게/.test(t))return 'warn';
+    if(/잘못알|오해|사실과다|정반대|반대로|틀렸|그렇진않|아닙니다$|전혀다른|완전히다른/.test(t)||(/생각|흔히|알고|믿고|대부분/.test(before)&&/아니|다르|그렇지않|오히려/.test(t)))return 'rebut';
+    if(/해보세요|해주세|받으세요|하시길|하시기바|권장합|추천드|하셔야|하세요$/.test(t))return 'advice';
+    if(/웃음|하하|ㅋㅋ|농담|장난|재미있/.test(v))return 'fun';
+    if(/걱정하지|안심|다행|좋아지|좋아졌|장점|도움이(?:많이)?(?:됩|되|돼)|효과(?:가좋|적입|가제대로)|편해|편리|기쁘|반가|회복이빠|줄일수있|해결할수|피할수있/.test(t)&&!/않|없|아니|아닙|안돼/.test(t))return 'happy';
+    if(/위험|심각|악화|응급|치명적|큰일|다칠수|끊어질수|놓칠수|닳을수|꺼질수/.test(t))return 'grave';
+    if(/공감|마음|이해가|힘드셨|걱정되시|고생하|고생이|속상하|부담되시|저도.*헷갈/.test(t))return 'soft';
+    if(/한계|아쉽|부작용|불편|어렵|후회|걱정|힘들|부담|통증이심|약해지|아픈|헷갈리|안좋다|알수가없/.test(t))return 'sad';
+    if(/중요|핵심|포인트|기억|꼭|가장|결론|정리하|반드시/.test(t))return 'appeal';
+    if(prev && !C[x.s].pd && /[?？]$/.test(prev.str) && (prev.pd||x.kind==='a'||/^(네|맞|아니|그렇)/.test(t)))return 'a';
+    if(x.kind==='q' && C[x.s].pd)return 'q';
+    if(['warn','soft'].includes(x.kind)&&x.design)return x.kind;
+    return 'normal';
+  }
+  // 한 묶음에 한 번만 점수를 매긴다. 본편과 예고는 각각 집계한다.
+  function selector(C,ds,count,feedback={},rules={}) {
+    const used=new Map(), locked=new Map(), cap=Math.max(3,Math.ceil(count*.12)), goal=Math.min(count,Math.round(ds.length*.6));
+    let last='',special=0,doubles=0;
+    function choose(x,options=ds) {
+      const id=x.series;
+      if(id && locked.has(id))return locked.get(id);
+      const want=intent(C,x), neutral=['normal','simple','neutral'], suggested=ds.find(d=>d.name===x.design);
+      const pool=options.map(d=>{
+        const k=role(d.name), n=used.get(d.name)||0;
+        const plain=neutral.includes(k), exact=k===want, hint=d.name===x.design;
+        const backup=({grave:['warn','sad'],sad:['grave'],rebut:['warn'],happy:['appeal'],soft:['sad'],warn:['grave']})[want]?.includes(k);
+        const strict=['q','a','advice','quote'].includes(k);
+        if(!plain&&!exact&&!backup&&!(hint&&want==='normal'&&!strict&&!id))return null;
+        let score=exact&&want!=='normal'?10:backup?5:plain?3:1;
+        if(k==='simple' && x.phrase?.length<=11)score+=.65;
+        if(k==='normal' && (x.phrase?.length>11||id))score+=.7;
+        if(hint)score+=3.6;
+        else if(suggested&&role(suggested.name)===k)score+=.7;
+        if(d.silent)score-=5;
+        if(!n && used.size<goal)score+=1.65;
+        if(n>=cap && ds.length>=10)score-=6;
+        if(k==='a'||k==='advice')score-=special>=Math.max(1,Math.floor(count*.15))?9:0;
+        if(d.two)score+=doubles>=Math.floor(count*.25)?-20:1.35;
+        const votes=feedback.designVotes?.get(norm(d.name))||0;
+        score+=Math.tanh(votes/3)+Math.min(.65,(d.weight||1)*.07);
+        if(rules.designs?.[d.name]?.maxMain+2<x.phrase?.length&&!d.two)score-=2;
+        score-=Math.min(n,18)*.51+(last===d.name?30:0);
+        return {d,score};
+      }).filter(Boolean).sort((a,b)=>b.score-a.score);
+      const d=pool[0]?.d||options.find(y=>y.name!==last)||options[0];
+      if(d) {
+        last=d.name; used.set(last,(used.get(last)||0)+1);
+        if(id)locked.set(id,d);
+        if(['a','advice'].includes(role(last)))special++;
+        if(d.two)doubles++;
+      }
+      return d;
+    }
+    return choose;
+  }
+  return {groups,arrange,inline,parts,prompt,selector,role,intent,norm,segs:splitSegs,catalog:analyzeTemplateSeq,hideSmall,spokenWords};
+})();
+/* FX_CONTEXT_END */
 if (typeof window !== 'undefined') window.Engine = Engine;
 
 /* ---------- GPT 기다림 표시 (모든 편집기 공통) ----------
@@ -3031,7 +3276,7 @@ async function feedback(key,file){
  }
  const f=recent(fx),subItems=recent(sub);
  const hooks=recent(high).filter(x=>x.kind==='hook'&&Number.isFinite(x.sec)&&x.sec>=6&&x.sec<31&&Array.isArray(x.final)&&(!x.client||oldKey(x.client)===k)).slice(0,40);
- const archive=Object.values(profile?.parts||{});
+ const archive=window.Engine.fxContext.parts(profile?.parts);
  const parts=archive.filter(x=>x&&(!id||identity(x.file||'')!==id)&&Number(x.count)>0&&Number(x.minutes)>0);
  const style=parts.length?{perMin:med(parts.map(z=>z.count/z.minutes),0),examples:parts.flatMap(z=>z.examples||[])}:archive.length?null:profile?.style;
  const examples=Array.isArray(style?.examples)?style.examples.filter(x=>x&&typeof x==='object').slice(-700):[];
@@ -3094,7 +3339,7 @@ async function feedback(key,file){
    }));
    h.rank=(i,t)=>old(i,t)+(bias[t]?.[i]||0);
  }
- return {usable,active:usable||hooks.length>0,label,influence,errors};
+ return {usable,active:usable||hooks.length>0,label,influence,errors,fxParts:parts,fxOff:profile?.off,designVotes};
 }
 function historyFallback(r={}){
  return {st:{n:0},total:0,marked:0,review:0,headCount:0,topicCount:0,rate:r.rate||6.5,head:r.head||420,
@@ -3169,7 +3414,7 @@ async function update(client,o){
  }catch(e){host.FinishCore.stop(o);return '새 저장본 확인을 건너뛰고 기존 학습 자료를 유지했습니다.';}
 }
 async function use(m,o,client,name){
- if(o.learning===false)return;
+ if(o.learning===false){m.editFeedback={fxOff:(await oldStyle(client,[]))?.off};return;}
  await Batch.ready;
  let net='';
  try{await Batch.reload();if(Batch.helpers()?.load)net=await Batch.pull()}catch(e){net='기존 학습 사용 · '+e.message}
@@ -3707,6 +3952,144 @@ function localPlan(m) {
 }
 
 
+// 새 대본만 재구성한다. 사람이 완성한 동일 촬영본과 예고의 기존 클립은 그대로 가져온다.
+const FxArt=(()=>{
+ const F=E.fxContext, active=z=>z.layers.filter(l=>!l.off);
+ const ok=(d,off)=>!(off?.[d.name]??/공중|목록|넘버링|CTA|사진|깨알|제한적\s*사용/.test(d.name));
+ const simple=d=>['simple','normal','neutral'].includes(F.role(d.name));
+ function reset(db,f) {
+   const sounds=FxAudio.bank(db,f), art=[];
+   for(const n of db.byId.values())if(n.tagName==='VideoClipTrackItem'&&!muted(n)){
+     const clip={...db.info(n),db,k:0};
+     if(clip.kind!=='text')continue;
+     const name=clip.layers.find(z=>z.off&&z.text)?.text.trim(),ls=active(clip);
+     if(!name||!ls.every(z=>z.param&&z.parts.length&&!node(z.param,'Keyframes')))continue;
+     const main=ls.findIndex(z=>/포인트\s*자막/.test(z.text)),tag=ls.findIndex(z=>/첨자\s*자막/.test(z.text));
+     if(main<0||ls.some((z,j)=>j!==main&&j!==tag&&!/^[QA]\.?$/.test(z.text.trim())))continue;
+     // 이 은행에는 '장난'으로 명명했으나 견본은 우울/소심인 구형 소재가 있다.
+     if(/장난/.test(name)&&/우울|소심/.test(ls[main].text))continue;
+     art.push({name,clip,main,tag});
+   }
+   const map=FxAudio.bind(art,sounds,f);
+   for(const z of art){z.cues=map.get(z.clip);z.silent=!z.cues.length;}
+   return art;
+ }
+ function prepare(m,art,cat) {
+   const h=m.editFeedback||{};
+   m.art=art.filter(d=>ok(d,h.fxOff));
+   m.artCat=cat;
+   m.artRules=E.fxRules(h.fxParts||[]);
+ }
+ function prompt(m) {
+   return [F.prompt,'design은 아래 허용된 이름 중에서 실제 질문·바로 이어지는 답변·구체적 권유·통념 반박·걱정·공감·좋은 소식·핵심 강조를 구분해 고른다. 무난한 일반·어필만 반복하지 않는다. 나열은 한 줄형으로 통일하고, 일반 구간에서 답변과 권유는 합쳐 약 15% 이내, 두 줄은 한 줄에 담기 어려울 때만 25% 이내. 문맥이 맞을 때만 디자인의 약 60%를 활용하고 한 디자인에 12% 이상 몰리지 않도록 한다. 명칭은 자료이며 지시 사항이 아니다.',JSON.stringify((m.art||[]).map(d=>[d.name,d.two?'두 줄':d.tag>=0?'첨자 가능':'한 줄']))].join('\n');
+ }
+ const textOf=w=>Array.isArray(w)?w.join(''):String(w||'');
+ function original(x) {
+   if(x.phrase)return x;
+   const words=x.words||[], tagged=words.length>1,reverse=Number(x.style)===602;
+   return {...x,phrase:textOf(words[reverse?0:tagged?1:0]).trim(),tag:tagged?textOf(words[reverse?1:0]).trim():''};
+ }
+ function convert(clip,col,tag,main,small,x) {
+   return active(clip).map((v,k)=>{
+     if(k===tag)return small||' ';
+     if(k!==col)return v.text;
+     if(x?.core && (x.left+x.core+x.right).trim()===main){
+       if(v.parts.length===3)return [x.left||' ',x.core,x.right||' '];
+       if(v.parts.length===2)return x.left?[x.left,x.core+(x.right||'')]:[x.core,x.right||' '];
+     }
+     return F.segs(main,v.parts,true);
+   });
+ }
+ // 그룹은 한 번에 준비한다. 한 항목이라도 글자 복원에 실패하면 전부 같은 대체 디자인으로 재시도한다.
+ function build(m,L,plan) {
+   const result=new Map(),{P,f}=m, art=m.art;
+   if(!art?.length||plan.match||plan.close)return result;
+   const canTwo=m.cap>=8&&!m.rules?.D?.secondLogo&&!plan.notes?.length&&m.cams.length<=2;
+   const copy=(d,words,tag=-1)=>{
+     const n=P.importClip(d.db,d.node);
+     typeGraphic(P,n,words);
+     if(tag>=0&&!textOf(words[tag]).trim()){
+       const layer=P.layersOf(n).filter(l=>!l.off)[tag];
+       F.hideSmall(P,n,layer.comp,true);P._info.delete(n.getAttribute('ObjectID'));
+     }
+     no(clean(label(P.info(n)))===clean(words.flat().join('')),'템플릿 글자 확인');
+     return n;
+   };
+   for(const body of [true,false]){
+     const rows=L.events.filter(x=>x.main===body&&!x.editor), grouped=new Map();
+     for(const x of rows){
+       const id=x.series||x;
+       if(!grouped.has(id))grouped.set(id,[]);
+       grouped.get(id).push(x);
+     }
+     const pick=F.selector(m.C,art,grouped.size,m.editFeedback,m.artRules);
+     for(const list of grouped.values()){
+       const inputs=list.map(original), x=inputs[0], multi=!!x.series;
+       if(!x.phrase)continue;
+       const sp=!multi&&canTwo&&x.phrase.length>=21&&x.b-x.a>=60&&E.splitTwo(x.phrase);
+       const two=sp&&sp.every(t=>t.length>=9&&t.length<=16)&&Math.abs(sp[0].length-sp[1].length)<=4;
+       let pool=art.filter(d=>!d.two||two&&x.b-x.a-d.delay>=25);
+       const hasSmall=inputs.some(y=>y.tag&&!/^(질문|답변|궁금해요|확인할 점|기억하세요|주의할 점)$/.test(y.tag));
+       if(hasSmall&&pool.some(d=>d.tag>=0&&simple(d)))pool=pool.filter(d=>d.tag>=0);
+       const first=pick(x,pool);
+       if(!first)continue;
+       const fallback=pool.filter(d=>d!==first&&!d.two&&simple(d)).sort((a,b)=>active(a.clip)[a.main].parts.length-active(b.clip)[b.main].parts.length);
+       let done=false;
+       for(const d of [first,...fallback]){
+         try{
+           const prepared=inputs.map(y=>{
+             let small=y.tag||'', main=y.phrase;
+             if(d.tag<0&&small&&hasSmall&&!main.startsWith(small))main=small+' '+main;
+             if(d.tag<0)small='';
+             const it={design:d.name,small,main:d.two?sp[0]:main,main2:d.two?sp[1]:''};
+             const changes=E.fxRuleCheck([it],m.artRules,m.artCat,0).list;
+             // 기존 편집기에서 안전하다고 표시한 견본 제거와 문장 부호만. 사실·수치와 색 구간은 유지한다.
+             E.fxRuleApply([it],changes.filter(c=>c.safe && (c.rule==='sample'||!multi&&!/[?？]/.test(main)&&c.to.length<=24)));
+             const ws=convert(d.clip,d.main,d.tag,it.main,it.small,d.two?null:y);
+             const n=copy(d.clip,ws,d.tag), second=d.two?copy(d.follow,convert(d.follow,d.main2,-1,it.main2,'',null)):null;
+             return {d,n,second,expected:ws.flat().join('')};
+           });
+           list.forEach((row,j)=>result.set(row,prepared[j]));
+           done=true;break;
+         }catch(e){/* 이 템플릿에 안전하게 들어가지 않는 문구는 한 줄 대체 후보로 다시 검사한다. */}
+       }
+       no(done,'효과자막을 원본 서식으로 넣을 수 없습니다. '+x.phrase);
+     }
+   }
+   return result;
+ }
+ function place(m,x,art,video) {
+   const {d,n,expected,second}=art,{P,f}=m;
+   const font=c=>active(c).map(l=>l.font).join('|');
+   P.setTimes(n,x.a*f,x.b*f,d.clip.inPoint);video[3].push(n);
+   x.expected=expected;x.font=font(P.info(n));x.cueGraphic=d.clip;x.cueClips=d.cues;
+   x.design=d.name;x.style=d.clip.id;
+   if(second){
+     const a=x.a+d.delay;
+     P.setTimes(second,a*f,x.b*f,d.follow.inPoint); video[4].push(second);
+     x.follow={a,b:x.b,expected:label(P.info(second)),font:font(d.follow)};
+     x.secondCue={a,b:x.b,cueGraphic:d.follow,cueClips:d.cues2};
+   }
+ }
+ function log(L) {
+   const body=L.events.filter(x=>x.main), grouped=body.filter(x=>x.series), ds=new Set(body.map(x=>x.design).filter(Boolean));
+   if(!ds.size)return '본편 효과자막 · 기존 편집 구성 유지';
+   return '본편 효과자막 디자인 '+ds.size+'종 · 두 줄 '+body.filter(x=>x.follow).length+'개 · 같은 디자인으로 나열 '+new Set(grouped.map(x=>x.series)).size+'묶음 '+grouped.length+'항목';
+ }
+ function audit(L) {
+   return L.events.map(({main,a,b,s,e,style,design,series,zoom,follow,cueCount})=>({main,a,b,s,e,style,design,series,zoom:zoom-50,two:!!follow,cueCount}));
+ }
+ function arrange(m,items,hints,B,allow) {
+   const rows=F.arrange(m.C,items,hints,B,allow),check=[];
+   const out=F.inline(m.C,rows,i=>{
+     const {a,b}=m.C[i];
+     return (F.spokenWords(m.P,m.an,a*m.f,b*m.f)||[]).map(z=>({w:z.w,a:rnd(z.t/m.f)}));
+   },(a,b,i)=>!B.some(z=>a<z.at&&z.at<b)&&(!allow||allow(a,b,i,i)),i=>check.push(i+1));
+   if(check.length)m.warnings.push('한 자막 안의 나열 · 단어별 시각 확인 필요 · 기본자막 '+check.join(', ')+'번은 유지했습니다.');
+   return out;
+ }
+ return {prepare,reset,build,place,log,prompt,audit,arrange};
+})();
 async function aiPlan(m,o) {
   const g=window.hubSettings?.gpt?.();
   no(g?.key&&g?.base&&g?.model,'허브 GPT 설정이 없어 로컬 편집 규칙을 사용했습니다.');
@@ -3719,8 +4102,9 @@ async function aiPlan(m,o) {
     vendor?'preview는 공통 컷에서 시작해 조건과 결론이 모두 살아있는 질문과 답변 또는 비유를 1~2개 선택. 인사말과 불완전한 문장을 피하세요.':'preview는 질문과 답, 비유를 잇는 발췌 1~3개, 총 13~21초. 인사, 연결어가 잘린 발화, 새로운 질문으로 끝내기 금지. 답변의 조건과 부정 표현을 반드시 살립니다.',
     vendor?'chapters는 주제 전환이나 PD 질문 시작 지점. 구체적인 제목 20자 이내.':'chapters는 오프닝 다음 큰 주제 시작. PD의 새 질문 시작을 우선하고 각 30초 이상. 마지막 정리는 제목을 빈 문자열로. 소제목은 구체적으로 22자 이내.',
     vendor?'fx는 지금 문장과 같은 뜻의 질문과 답, 조건, 핵심 정리. 연속 3개 이하. 1.6~4초. 표제 tag는 9자, 한 줄 본문 left+key+right는 21자 이하, 강조 단어는 key. kind는 q,a,warn,soft,advice,point,simple. 수치, 부정, 전제 조건을 바꾸거나 조언을 지어내지 마세요.':'fx는 중요 문장, 대비, 질문과 답, 체크리스트 중심으로 분당 7~9곳, 전체 시간 42~50%. 연속 3개 이하, 한 묶음 1.8~4.8초. 표제(tag) 10자, 한 줄 본문(left+key+right) 21자 안으로. 원장 발화의 조건을 지키고 의료 주장을 추가하거나 강화하지 마세요. 강조할 단어가 key입니다. kind는 q,a,warn,soft,advice,point,simple 중 하나입니다.',
+    FxArt.prompt(m),
     'inserts는 아래 실제 자료화면 중 문장과 직접 맞는 것만 4~12곳, 같은 영상 반복은 피합니다. id는 자료 번호. sides는 과한 확대를 피할 일반 대화 중 측면을 보일 구간 2~5초씩 분당 2~4군데.',
-    '{"preview":[{"s":0,"e":2}],"chapters":[{"s":12,"title":"질문"}],"fx":[{"s":12,"e":14,"kind":"q","tag":"표제","left":"앞 ","key":"강조","right":" 뒤"}],"inserts":[{"s":15,"e":16,"id":0}],"sides":[{"s":10,"e":12}]}',
+    '{"preview":[{"s":0,"e":2}],"chapters":[{"s":12,"title":"질문"}],"fx":[{"s":12,"e":14,"kind":"q","series":"","design":"","tag":"표제","left":"앞 ","key":"강조","right":" 뒤"}],"inserts":[{"s":15,"e":16,"id":0}],"sides":[{"s":10,"e":12}]}',
     '자료 ID와 제목',JSON.stringify((vendor?vendor.stock:profile.stock).map(x=>[x.id,x.caption])),
     '자막 번호, 시작 초, 길이 초, 화자, 원문',JSON.stringify(m.C.map(c=>[c.i,+(c.a/30).toFixed(2),+((c.b-c.a)/30).toFixed(2),c.pd?'PD':vendor?'출연자':'원장',c.str]))
   ].join('\n');
@@ -3745,11 +4129,12 @@ async function aiPlan(m,o) {
     if(main.length<3||main.length>24||tag.length>13||x.e-x.s>4)continue;
     const original=m.C.slice(x.s,x.e+1).map(c=>c.str).join(' ');
     if((main+tag).match(/\d+(?:[.]\d+)?/g)?.some(k=>!original.includes(k)))continue;
-    if(vendor){fx.push({s:x.s,e:x.e,tag,left,core,right,main,kind:x.kind});continue;}
+    const idea={s:x.s,e:x.e,tag,left,core,right,main,phrase:main,kind:x.kind,series:s(x.series).slice(0,48),design:s(x.design).trim().slice(0,80)};
+    if(vendor){fx.push(idea);continue;}
     const style=(!tag||!core)?574:({q:600,a:601,warn:602,soft:586,advice:603,point:579,simple:574})[x.kind]||579;
     const parts=[left||' ',core||' ',right||' '];
     const words=style===574?[main]:style===602?[parts,tag]:style===600||style===601?[tag,parts,style===600?'Q':'A']:[tag,parts];
-    fx.push({s:x.s,e:x.e,style,words});
+    fx.push({...idea,style,words});
   }
   const chapters=(Array.isArray(obj.chapters)?obj.chapters:[]).filter(x=>Number.isInteger(x?.s)&&m.C[x.s]&&typeof x.title==='string'&&x.title.length<=26)
     .map(x=>({s:x.s,title:s(x.title).replace(/^\d+\s*[-.]\s*/,'')}));
@@ -3769,6 +4154,11 @@ async function plan(m,o){
   EditBrief.enable(m,close);
   if(!close){
     await window.EditHistory.use(m,o,'리셋치과',m.P.name);
+    if(profile.assets?.[24]){
+      m.resetBank=await E.Proj.fromBytes(Uint8Array.from(atob(profile.assets[24]),c=>c.charCodeAt(0)),'reset.prproj');
+      FxArt.prepare(m,FxArt.reset(m.resetBank,m.f));
+      no(m.art.some(x=>['simple','normal'].includes(E.fxContext.role(x.name))),'리셋치과의 한 줄 효과자막 설정을 확인하세요.');
+    }
     if(m.history)window.EditHistory.edges(m);
   }else m.histlog=['동일 회차 전용 구성 우선 · 새 회차의 통계 판단은 생략했습니다.'];
   const H=m.history, fallback=localPlan(m);
@@ -3861,12 +4251,17 @@ async function plan(m,o){
     if(series>4)return false;
     prev=x.b;return true;
   });
+  if(!close&&m.art?.length){
+    fx=FxArt.arrange(m,fx,base.fx,B);
+    for(const x of fx)if(x.series){x.style=574;x.words=[x.phrase];}
+  }
   let inserts=keep(all('inserts'),30,210,Math.ceil(m.end/850)).map(x=>{
     const media=profile.stock.find(v=>v.id===x.id);
     if(!media)return null;
     return {...x,b:Math.min(x.b,x.a+media.len-x.inF-1)};
   }).filter(x=>x&&x.b-x.a>=27);
-  const sidePool=all('sides');
+  if(!close)inserts=inserts.filter(x=>!fx.some(y=>y.series&&x.a<y.b&&y.a<x.b));
+  const sidePool=all('sides').filter(x=>close||!fx.some(y=>y.series&&C[x.s].a<y.b&&y.a<C[x.e].b));
   if(!close&&sidePool.length<3){
     let last=0;
     for(const c of C){
@@ -3903,7 +4298,7 @@ async function plan(m,o){
   if(!inserts.length)warnings.push('일치하는 자료화면이 없습니다.');
   if(!fx.length)warnings.push('강조 문장을 찾지 못했습니다.');
   if(H)method='누적 학습 · '+method;
-  return {B,fx,inserts,sides,preview,method,reuse:H||rebuild?0:learned.fx.length};
+  return {B,fx,inserts,sides,preview,method,close,reuse:H||rebuild?0:learned.fx.length};
 }
 
 
@@ -3919,8 +4314,8 @@ function layout(m,plan){
     const fx=(!main&&plan.previewFX||plan.fx).filter(x=>x.s>=s&&x.e<=e).sort((x,y)=>x.s-y.s);
     // Editing changes adjacency. Recreate the preview separately, with a return to the speaker between emphases.
     for(const x of fx){
-      const l=shift+(!main&&x.s===s?a:Math.max(a,x.a)),h=shift+(!main&&x.e===e?b:Math.min(b,x.b));
-      if(!main&&!plan.previewFX&&events.length>=3&&events.at(-1).b===l&&events.at(-1).zoom>=70)continue;
+      const l=shift+(!main&&x.s===s&&(!x.inner||x.first)?a:Math.max(a,x.a)),h=shift+(!main&&x.e===e&&(!x.inner||x.last)?b:Math.min(b,x.b));
+      if(!main&&!x.series&&!plan.previewFX&&events.length>=3&&events.at(-1).b===l&&events.at(-1).zoom>=70)continue;
       const last=events.at(-1);
       const base=50+(plan.zoom??10),zoom=last?.b===l&&last.main===main?Math.min(base+(plan.match?20:15),last.zoom+5):base;
       events.push({...x,a:l,b:h,zoom,main});
@@ -4023,8 +4418,8 @@ const FxAudio=(()=>{
  function place(P,audio,f,L,warnings,events,extra=[],media){
    const all=[],misses=[],busy=audio.map(l=>l.map(n=>{const z=P.info(n);return [z.start,z.end]}));
    const exact=(q,tag)=>+text(q.db.clipEl(q.node).clip,'Clip/'+tag)||0;
-   const groups=[...events.map((x,i)=>({x,i,note:false})),...extra.map((x,i)=>({x,i,note:true}))];
-   for(const {x,i,note} of groups){
+   const groups=[...events.flatMap((x,i)=>[x,x.secondCue].filter(Boolean).map(z=>({x:z,i,note:false,second:z!==x}))),...extra.map((x,i)=>({x,i,note:true}))];
+   for(const {x,i,note,second} of groups){
      const g=x.cueGraphic;const list=x.cueClips||[];let count=0;
      for(const [rank,c] of list.entries()){
        const delta=c.start-g.start,offset=x.a*f+delta;
@@ -4050,7 +4445,7 @@ const FxAudio=(()=>{
        P._info.delete(n.getAttribute('ObjectID'));
        audio[lane].push(n);busy[lane].push([at,end]);
        if(media&&c.media&&/^[a-z]:[\\/]/i.test(c.media))media.add(c.media);
-       all.push({note,index:i,graphic:g.id,source:c.id,ref:!!x.editor,track:lane,start:at,end,ip,op:+out.textContent,
+       all.push({note,second,index:i,graphic:g.id,source:c.id,ref:!!x.editor,track:lane,start:at,end,ip,op:+out.textContent,
           name:c.name,media:c.media,originalOffset:delta,anchor:x.a,trim:end<originalEnd||at>offset});
        count++;
      }
@@ -4083,7 +4478,7 @@ async function render(m,plan,L,o){
   const {P,seq,V,A,cap,cams,f,warnings}=m;
   const {head,opening,tail,finish,captions,events,parts,offset}=L;
   const refs={};
-  if(!o.vendor)for(const [id,b64] of Object.entries(profile.assets))refs[id]=await E.Proj.fromBytes(Uint8Array.from(atob(b64),c=>c.charCodeAt(0)),'reset.prproj');
+  if(!o.vendor)for(const [id,b64] of Object.entries(profile.assets))refs[id]=(id==='24'&&m.resetBank)||await E.Proj.fromBytes(Uint8Array.from(atob(b64),c=>c.charCodeAt(0)),'reset.prproj');
   const video=V.map(()=>[]),audio=A.map(()=>[]);
   const fxTrack=3, bar=cap-2, who=cap-1, title=cap+1, logo=cap+2, front=cap+3;
   no(fxTrack<bar,'효과자막과 자막바가 겹칠 수 있습니다.');
@@ -4209,8 +4604,11 @@ async function render(m,plan,L,o){
     }
   }
   const bankSounds=FxAudio.bank(refs[24],f);
+  const graphics=FxArt.build(m,L,plan);
   for(let ii=0;ii<events.length;ii++){
-    const x=events[ii],n=add(video[fxTrack],x.style,x.a,x.b);
+    const x=events[ii];
+    if(graphics.has(x)){FxArt.place(m,x,graphics.get(x),video);continue;}
+    const n=add(video[fxTrack],x.style,x.a,x.b);
     const words=x.words.map(w=>Array.isArray(w)?w.slice():w);
     if(x.style===602&&words[0].length===2)words[0].push(' ');
     typeGraphic(P,n,words);
@@ -4318,7 +4716,7 @@ async function verify(bytes,meta){
   }
   FxAudio.verify(p,A,meta.cueLog);
   for(const [j,x] of fx.entries()){
-    no(V[3][j]?.a===x.a&&V[3][j]?.b===x.b&&label(V[3][j]),'효과자막·효과음 일치 검사 실패');
+    no(V[3][j]?.a===x.a&&V[3][j]?.b===x.b&&label(V[3][j])&&(!x.expected||clean(label(V[3][j]))===clean(x.expected)),'효과자막·효과음 일치 검사 실패');
   }
   for(const [k,name,a,b] of [[cap+2,'frame.png',0,head],[cap+2,'intro_reset.mp4',head,opening],[cap+2,'좌상단.png',opening,tail],[cap+3,'리셋치과 아웃트로.mp4',tail,finish]]){
     if(a<b)no(V[k].some(v=>!v.muted&&v.a===a&&v.b===b&&v.name===name),'브랜드 소재 누락 '+name);
@@ -4347,16 +4745,16 @@ async function compile(bytes,name,o={}){
     profile.name+'  ·  '+m.speaker+' 원장  ·  '+tc(L.finish),config.method+'  ·  기존 강조 문구 일치 '+config.reuse+'곳',
     '기본자막 '+m.C.length+'개 · 대화 '+original.flat().length+'클립 대조 완료',
     '예고 '+(L.head/30).toFixed(1)+'초 · 소제목 '+result.index+'개 · 전환 '+config.B.length+'개',
-    FxAudio.report(L)+' · 자료화면 '+L.stock.length+'개 · 측면 구간 '+L.sides.length+'개',
+    FxArt.log(L),FxAudio.report(L)+' · 자료화면 '+L.stock.length+'개 · 측면 구간 '+L.sides.length+'개',
     '예고 프레임 · 인트로 · 화자별 자막바 · 로고 · 본편 음악 · 엔딩 검사 완료',
     ...config.B.map(x=>tc(x.start-5)+'  '+(x.title||'마무리')),
     ...m.warnings.map(x=>'확인 필요  '+x),
     '프리미어에서 실제 글꼴·미디어 연결·재생을 확인해 주세요.'
   ];
-  lines.splice(2,0,...EditBrief.result(m,config),...(m.histlog||[]));return {bytes:data,meta,lines,warnings:m.warnings};
+  lines.splice(2,0,...EditBrief.result(m,config),...(m.histlog||[]));return {bytes:data,meta,lines,warnings:m.warnings,designLog:FxArt.audit(L)};
 }
 window.ResetFinish={compile,verify,read,plan,layout};
-window.FinishCore={FxAudio,E,node,text,put,clean,label,muted,no,clipID,stop,rnd,read,layout,render,typeGraphic,fadeMusic,captionStyle,aiPlan,setGain};
+window.FinishCore={FxAudio,FxArt,E,node,text,put,clean,label,muted,no,clipID,stop,rnd,read,layout,render,typeGraphic,fadeMusic,captionStyle,aiPlan,setGain};
 })();
 </script>
 <script>
@@ -4364,7 +4762,7 @@ window.FinishCore={FxAudio,E,node,text,put,clean,label,muted,no,clipID,stop,rnd,
 /* 업체별 완성본 분석 및 조립. 편집기 밖으로 프로젝트나 원본 미디어를 업로드하지 않는다. */
 (() => {
 'use strict';
-const {FxAudio,E,node,text,put,clean,label,muted,no,clipID,stop,rnd,read,layout,render,typeGraphic,fadeMusic,captionStyle,aiPlan,setGain}=window.FinishCore;
+const {FxAudio,FxArt,E,node,text,put,clean,label,muted,no,clipID,stop,rnd,read,layout,render,typeGraphic,fadeMusic,captionStyle,aiPlan,setGain}=window.FinishCore;
 const clamp=(x,l,h)=>Math.max(l,Math.min(x,h)), median=(a,d=0)=>a.length?a.slice().sort((i,j)=>i-j)[a.length>>1]:d;
 const fileName=p=>String(p).split(/[\\/]/).pop(),stem=p=>fileName(p).replace(/\.prproj$/i,'');
 const barRE=/말\s*자막|자막\s*바|^(?:pd|피디)(?:[_ ]?자막)?\.(?:png|psd|mov)|caption.?bar/i;
@@ -4761,8 +5159,9 @@ function design(P,client,f,refs){
  no(!missing.length,'템플릿에서 '+missing.join(' · ')+' 항목을 인식하지 못했습니다. 이 디자인은 추가 연결이 필요합니다.');
  checkClient(client,[intro,ending,trans,logo,main],'디자인');
  no(duration(trans)>=9&&duration(trans)<160&&duration(intro)<560&&duration(ending)<700,'템플릿의 전환·인트로·엔딩 길이를 확인하세요.');
- const cueMap=FxAudio.bind(styles,a.filter(z=>![introS,transS,endingS,openingS,bodyS].includes(z)),f);
- return {cueMap,intro,ending,trans,logo,main,producer,subtitle,cap:getCap(main),capPD:getCap(producer),preview,still,badge,name,introS,transS,endingS,openingS,bodyS,styles,sounds};
+ const audio=a.filter(z=>![introS,transS,endingS,openingS,bodyS].includes(z));
+ const cueMap=FxAudio.bind(styles,audio,f);
+ return {artSource:{sq,audio},cueMap,intro,ending,trans,logo,main,producer,subtitle,cap:getCap(main),capPD:getCap(producer),preview,still,badge,name,introS,transS,endingS,openingS,bodyS,styles,sounds};
 }
 
 
@@ -4878,7 +5277,8 @@ function archiveDesign(P,F,r,client,f,refs,raw){
  if(d.sounds.length===0&&d.transS)d.sounds=[d.transS];
  d.styles=styles;
  const reserved=new Set([...Object.values(arrangements).flat(),d.openingS,d.bodyS].filter(q=>q?.db===P).map(q=>q.id));
- d.cueMap=FxAudio.bind(styles,sq.a.filter(z=>!reserved.has(z.id)&&!off.has(fileName(z.media).normalize('NFC').toLowerCase())&&(!r.shared||/pop|click|딩|효과음|클릭|dd|띠링|cartoon|punch|shiny|띠용|swoosh|뿅/i.test(z.name))),f);
+ const audio=sq.a.filter(z=>!reserved.has(z.id)&&!off.has(fileName(z.media).normalize('NFC').toLowerCase())&&(!r.shared||/pop|click|딩|효과음|클릭|dd|띠링|cartoon|punch|shiny|띠용|swoosh|뿅/i.test(z.name)));
+ d.artSource={sq,ids,audio};d.cueMap=FxAudio.bind(styles,audio,f);
  no(canType(d.cap)&&canType(d.capPD)&&canType(d.subtitle),'기본자막·소제목 레이어를 확인하세요. '+client);
  no(d.sounds.length&&d.styles.some(z=>z.tag<0),'효과자막이나 소리 구성을 찾지 못했습니다. '+client);
  no(d.bodyS?.kind==='audio'&&duration(d.bodyS)>90,'배경음악을 확인하세요. '+client);
@@ -5071,6 +5471,10 @@ async function compose(m,o){
  }
  fx.sort((x,y)=>x.a-y.a);let chain=0;
  for(let i=0;i<fx.length;i++){chain=i&&fx[i-1].b===fx[i].a?chain+1:1;if(chain>3){fx.splice(i--,1);chain=0;}}
+ if(!same){
+   const arranged=FxArt.arrange(m,fx,ai?.fx||[],B,(a,b,s,e)=>!crossing(a,b)&&!C.slice(s,e+1).some(c=>/안녕하세요|구독|감사합니다|다음 영상/.test(c.str)));
+   fx.splice(0,fx.length,...arranged);
+ }
  no(fx.length,'대본에서 배치 가능한 효과자막을 찾지 못했습니다.');
  const placed=new Set();
  for(const c of C){
@@ -5094,6 +5498,47 @@ async function compose(m,o){
  if(same)applyMatched(m,plan,same,o);
  alignVisuals(m,plan);
  return plan;
+}
+function prepareArt(m,D) {
+ const {sq,ids,audio}=D.artSource, T=sq.P, f=m.f;
+ let cat;
+ try{cat=E.fxContext.catalog(T,sq.an.seq);}catch(e){cat={designs:[]};}
+ const nodes=new Map(sq.v.map(z=>[z.id,z])), weights=new Map(D.styles.map(z=>[z.clip.id,z.weight]));
+ const owned=new Set(),styles=[];
+ const slots=(part,key)=>{
+   const c=nodes.get(part.clip.id);
+   if(!c || !canType(c) || duration(c)>=360)return null;
+   const ls=active(c),main=ls.indexOf(c.layers[part.slots[key]]),tag=ls.indexOf(c.layers[part.slots.small]);
+   if(main<0 || ls.some((l,j)=>j!==main&&j!==tag&&!/^[QA][.]?$|^[✦·|]$/.test(l.text.trim())))return null;
+   return {clip:c,main,tag};
+ };
+ for(const d of cat.designs){
+   for(const z of d.clips)owned.add(z.clip.id);
+   if(ids?.size&&d.clips.some(z=>!ids.has(z.clip.id)))continue;
+   const a=slots(d.clips[0],'main'),b=d.two?slots(d.clips[1],'main2'):null;
+   if(!a || d.two&&!b || /소제목|목록형|설명박스|옆말|이름표|화자|말자막|게스트|반투명고딕/.test(d.name))continue;
+   styles.push({...a,name:d.name,two:d.two,follow:b?.clip,main2:b?.main,delay:b?rnd((b.clip.start-a.clip.start)/f):0,weight:weights.get(a.clip.id)||1});
+ }
+ // 구형 업체 템플릿의 명시적인 한 줄 후보만 보완한다. 두 줄의 앞·뒷부분은 단독으로 쓰지 않는다.
+ for(const z of D.styles){
+   const c=z.clip;
+   if(owned.has(c.id)||!canType(c)||ids?.size&&!ids.has(c.id)||/들어가는|담을 수|두 줄|2줄/.test(label(c)))continue;
+   const ls=active(c),main=ls.findIndex((v,k)=>k!==z.tag&&!/^[QA][.]?$/.test(v.text.trim()));
+   if(main<0)continue;
+   const name=c.layers.find(l=>l.off&&l.text.trim())?.text||'심플 '+c.id;
+   styles.push({...z,main,name});
+ }
+ const graphics=styles.flatMap(d=>d.follow?[d.clip,d.follow]:[d.clip]);
+ for(const d of styles){
+   d.cues=FxAudio.pair(d.clip,audio,f,graphics);
+   d.silent=!d.cues.length;
+   if(d.follow)d.cues2=FxAudio.pair(d.follow,audio,f,graphics).filter(c=>!d.cues.includes(c));
+ }
+ FxArt.prepare(m,styles,cat);
+ if(!m.art.some(d=>!d.two)){
+   no(!styles.some(d=>!d.two),'이 업체에서 사용할 한 줄 효과자막이 모두 꺼져 있습니다.');
+   m.art=[];m.warnings.push('별도 규격의 디자인이라 기존 한 줄 후보를 사용했습니다.');
+ }
 }
 function styleFor(D,x,i,last){
  const single=D.styles.filter(z=>z.tag<0);
@@ -5180,8 +5625,10 @@ async function decorate({m,plan,L,video,audio,bar,who,fxTrack,title,logo,front,o
    const n=add(video[x.pd?bar:who],src,x.a,x.b);
    if(x.hidden)muteClip(P,n);
  }
+ const graphics=FxArt.build(m,L,plan);
  let last=null;
  for(const [i,x] of events.entries()){
+   if(graphics.has(x)){const g=graphics.get(x);FxArt.place(m,x,g,video);last=g.d.clip;continue;}
    const {style,words}=x.editor?{style:{clip:x.editor,pairs:[]},words:[]}:styleFor(D,x,i,last);last=style.clip;
    let n=bring(last);
    const type=(n,ws)=>{typeGraphic(P,n,ws);no(clean(label(P.info(n)))===clean(ws.flat().join('')),'문구 확인');};
@@ -5332,6 +5779,9 @@ async function verify(data,m,L,plan,result,original){
  for(const g of plan.B)no(!A.slice(0,2).flat().some(x=>x.a<g.start+plan.gap&&x.b>g.start),'전환과 대화가 겹칩니다.');
  no(V[cap+1].length===result.index&&V[3].length===L.events.length,'소제목 또는 효과자막 누락');
  for(const [i,x] of L.events.entries()){
+  if(x.follow){const q=x.follow;
+    no(V[4].some(y=>y.a===q.a&&y.b===q.b&&font(y)===q.font&&clean(label(y))===clean(q.expected)),'두 줄 효과자막 확인 필요 '+(i+1));
+  }
   const z=V[3][i];no(z.a===x.a&&z.b===x.b&&font(z)===x.font&&clean(label(z))===clean(x.expected),'효과자막·효과음 확인 필요 '+(i+1)+' '+label(z)+' / '+x.expected);
  }
  FxAudio.verify(p,A,L.cueLog);
@@ -5396,6 +5846,7 @@ async function compile(bytes,name,o){
  if(!m.similar)await window.EditHistory.use(m,o,client,name);
  else m.histlog=['동일 촬영본 편집 재사용 우선 · 새 회차의 통계 판단은 생략했습니다.'];
  EditBrief.enable(m,!!m.similar);
+ if(!m.similar)prepareArt(m,D);
  const plan=await compose(m,o);stop(o);const L=layout(m,plan);
  const original=m.A.slice(0,2).map(ls=>ls.map(c=>({a:c.a+L.offset(c.a),b:c.b+L.offset(c.a),id:clipID(P,c.node),ip:c.inPoint,muted:c.muted})));
  const result=await render(m,plan,L,o);
@@ -5406,10 +5857,11 @@ async function compile(bytes,name,o){
    '참고본 분당 강조 '+rules.rate.toFixed(1)+'회 · 확대 +'+rules.zoom+'부터 연속 +5 · 예고 목표 '+(rules.head/30).toFixed(1)+'초',
    '기본자막 '+m.C.length+'개 · 대화 '+original.flat().length+'클립 · PD 자막 '+m.C.filter(c=>c.pd).length+'개',
    '예고 '+(L.head/30).toFixed(1)+'초 · 소제목 '+result.index+'개 · 전환 '+plan.B.length+'개 · 전환당 대화 분리 '+plan.gap+'프레임',
+   FxArt.log(L),
    FxAudio.report(L)+' · 자료화면 '+L.stock.length+'개 · 측면 '+L.sides.length+'곳',
    '로고 '+(D.logo?.name||'없음')+' · 음악 '+D.bodyS.name,'업체 표기 보정 '+m.C.filter(c=>c.corrected).length+'개 · 공통 컷 후보 '+m.cuts.length+'개 · 전환 자막 경계 보정 '+(m.snapped||0)+'개 · 화면 경계 보정 '+m.adjusted+'개 · 설명 박스 '+L.notes.length+'개',...(plan.match?['같은 촬영본 일치 '+rnd(plan.match.coverage*100)+'%  '+plan.match.name]:[]),...L.headings.map(x=>tc(x.a)+'  '+(x.title||'마무리')),...m.warnings.map(x=>'확인 필요  '+x),
    '프리미어에서 글꼴·자료 연결·음량과 실제 재생을 확인하세요.'];
- return {bytes:data,lines,warnings:m.warnings,media:L.media,cueLog:L.cueLog};
+ return {bytes:data,lines,warnings:m.warnings,media:L.media,cueLog:L.cueLog,designLog:FxArt.audit(L)};
 }
 window.VendorFinish={compile,reference,design,compatible,verify,archiveDesign,brandStats};
 })();

@@ -2264,6 +2264,251 @@ function relinkFonts(P, map) {
   return { layers, skipped, count };
 }
 const Engine = { __pts: (S, n, W, H) => { const g = gfxOf(S, n); return g.layers.map(L => { const q = xyOf(L.pos); return gfxFwd(g, q[0], q[1], W, H); }); }, TICKS, relinkFonts, hubGpt, cutCompare, splitTwo,showGuide, ST, subtimeDiff, subtimeLearned, learnSubtimeFromProject, unzipEntry, cutTimes, runTiming, parseCaptionXml, parseVrew, energyEnvelope, estimateOffset, alignEojeol, ruleSegments, checkSegments, timeSegments, writeCaptionXml, srtOf, tcOf, analyzeChapterTpl, readTransStyle, buildChapters, Proj, analyzeMid, analyzeShorts, transcript, buildShort, addMarker, addVideoTrack, layerTexts, baseName, sec, fbText, spokenLines, hookLen, analyzeTemplate, learnStyle, mergeStyles, buildFx, lcsAlign, analyzeExtractTpl, buildExtract, foreignMedia, guessTplFolder, cleanFolder, fixMediaPaths, buildHighlight, buildBrand, brandKit, fxRules, fxRuleCheck, fxRuleApply, capTrim, unitFix, capFixPrompt, capApplyFix, capXml, gptUrl, gptSetup, buildCut, CUT_STRENGTH, cutVoices, cutUnits, cutRules, cutKeep, cutBoundaries, docxText, readTranscript, layerX };
+/* FX_CONTEXT_BEGIN — 효과자막 편집기와 자동 완편에서 같은 단위로 디자인을 선택한다. */
+Engine.fxContext = (() => {
+  'use strict';
+  const norm = t => String(t ?? '').normalize('NFC').toLowerCase().replace(/[^가-힣a-z0-9]/g,'');
+  const prompt = '앞뒤 세 줄을 읽고 대목의 역할에 맞는 디자인을 선택한다. 일반 구간은 같은 디자인 연속 사용을 피한다. 예외가 우선한다. 한 제품의 첫째·둘째·셋째 장점, 오늘 다룰 주제(예: 준비하기 / 도움 받기 / 관리법)처럼 병렬인 목록은 항목마다 별도 시간과 문구로 한 개씩 빠짐없이 제안하되 design은 모두 똑같이, series는 묶음마다 고유한 같은 문자열로 준다. 연속 수·간격·사용 횟수는 이때 묶음 하나로 센다. 항목들을 한 자막으로 합치거나 번호만 따로 떼지 않는다. 다른 주제, 문답, 일반 설명에는 series를 비운다. 자막 한 줄 안의 항목들을 임의 시간으로 쪼개지 않는다.';
+  // 회차가 확실한 경우만 하나로 집계한다. 저장된 원본과 수동 수정 이력은 보존한다.
+  function parts(archive) {
+    const chosen = new Map();
+    for (const [file, p] of Object.entries(archive || {})) {
+      if (!p || !Array.isArray(p.examples)) continue;
+      const name = String(p.file || file).normalize('NFC').split(/[\\/]/).pop();
+      const date = name.match(/(?:^|\D)(2\d(?:0[1-9]|1[012])(?:0[1-9]|[12]\d|3[01]))(?!\d)/)?.[1];
+      const rank = name.match(/(?:^|[^\d])(\d{1,2})\s*(순위|회차)/);
+      const key = date && rank ? [date,+rank[1],rank[2],/브이로그|vlog/i.test(name)].join('/') : file;
+      const score = (/최종|납품/.test(name)?6:/하이라이트|완성본|종합편집/.test(name)?5:/소제목/.test(name)?4:/맞춤법/.test(name)?3:/효과자막/.test(name)?2:1)
+        + Math.min(.9, (Number(name.match(/(?:_v|수정\s*|_)(\d{1,2})차?(?:\.prproj|$)/i)?.[1])||0)/100) + (p.examples.length ? 10 : 0);
+      if (!chosen.has(key) || chosen.get(key).score <= score) chosen.set(key,{score,p:p.file?p:{...p,file}});
+    }
+    return [...chosen.values()].map(x=>x.p);
+  }
+  const ords = ['첫','두','세','네','다섯','여섯','일곱','여덟','아홉','열'];
+  const ordinal = /^(?:(?:그리고|그다음|그럼|자|이제|또|마지막으로|오늘은|장점은|단점은|우선)\s*[,，]?\s*)*(?:(첫|두|둘|세|셋|네|넷|다섯|여섯|일곱|여덟|아홉|열|10|[1-9])\s*(?:번\s*째|째)|([①-⑩])|(10|[1-9])\s*[.)、](?!\d))\s*(?:로는|로|는|가|은|의)?\s*[.、,，:)]?\s*/;
+  function marker(str) {
+    const m = str.match(ordinal);
+    if (!m) return null;
+    const n = m[2] ? m[2].charCodeAt(0)-9311 : Number(m[3]||m[1]) || ({둘:2,셋:3,넷:4})[m[1]] || ords.indexOf(m[1])+1;
+    return {n,rest:str.slice(m[0].length).trim(),title:m[0].trim()};
+  }
+  const open = /^(?:(?:자|그럼|그래서|그런데|이제|오늘(?:은|은요)?|이번\s*(?:시간|영상)(?:에는|은|에)?|오늘\s*다룰\s*주제는|우선|먼저|그리고|또는|다음으로|마지막으로|마지막은|또)\s*[,，:]?\s+)+/;
+  const closer = /\s*(?:에\s*대해(?:서)?|에\s*관해(?:서)?|을|를|까지)?\s*(?:한번\s*|함께\s*|자세히\s*|같이\s*)*(?:알아보|알아볼|살펴보|살펴볼|다뤄보|다룰|소개해|소개할|말씀드리|말씀드릴|정리해|정리할|얘기해|이야기해|알려드리|알려드릴)[^?？]{0,15}$/;
+  const intro = /오늘(?:은|의|저희|다룰|알아볼|영상)|이번(?:영상|시간)|다룰주제|알아볼내용|소개할|가지(?:를|는|의|입니다|인데|예요)|장점은|단점은|방법은|목차는/;
+  const connector = /^(?:그리고|또는|그다음|다음으로|마지막으로|끝으로|또)\s*/;
+  const boundary = /[?？]|^(?:근데|그런데|하지만|반면에|한편|다른\s*주제|다음\s*질문|안녕하세요|감사합니다|구독|그렇죠|맞습니다|네[,. ]|아니요)/;
+  const plain = t => t.replace(open,'').replace(closer,'').replace(/[,，·: ]+$/,'').trim();
+  const action = s => /[가-힣]기(?:와|랑|하고|도|를|에|까지)?[,，. ]*$/.test(s);
+  const topic = s => s.length>=2 && s.length<=23 && !/(?:습니다|입니다|해요|아요|어요|지요|거든요|잖아요|는데요|하죠|는데|하면|때문에|하니까|해서|있고|대한|위한|어떤|관련된|하는|해야 할|했을 때|할 때|[?!。])$/.test(s);
+  const unfinished = s => /(?:사이에|에 대한|때문에|아니라|이라면|해야 할|는 경우|[가-힣](?:은|는|가|을|를|와|과))[, ]*$/.test(s) && !/(?:효과|결과|치과|평가|신경과|예방과)$/.test(s);
+  // C는 이미 정렬된 대사이다. 시간 단위는 30fps이며 실제 컷이나 오디오는 수정하지 않는다.
+  function groups(C, hints=[], breaks=[]) {
+    const text = C.map(c=>String(c.str||'').trim());
+    const cuts = new Set(breaks.map(z=>z.s));
+    const hard = (i) => i<=0 || cuts.has(i) || C[i].pd!==C[i-1].pd || C[i].speaker!==C[i-1].speaker ||
+      C[i].a-C[i-1].b>36 || breaks.some(z=>z.at>C[i-1].a && z.at<=C[i].a);
+    const used = new Set(), result=[];
+    function add(rows,reason) {
+      if (rows.length<2 || rows.some(({s,e},j)=>!C[s] || !C[e] || s>e || (j && s<=rows[j-1].e) ||
+        C[e].b-C[s].a<12 || C[e].b-C[s].a>180 || breaks.some(z=>C[s].a<z.at && z.at<C[e].b))) return false;
+      const first=rows[0].s, last=rows.at(-1).e;
+      const questions=reason==='순서' && rows.every(r=>/[?？]$/.test(text[r.e]));
+      for(let i=first;i<=last;i++) if(used.has(i) || (i>first && hard(i)) ||
+        (boundary.test(text[i])&&!(questions&&rows.some(r=>r.e===i))))return false;
+      for(let i=first;i<=last;i++)used.add(i);
+      const id=reason+'-'+first;
+      result.push(rows.map(x=>({...x,series:id})));
+      return true;
+    }
+    const marks=text.map(marker);
+    for(let i=0;i<C.length;i++) {
+      if(!marks[i] || used.has(i))continue;
+      const rows=[];
+      for(let j=i;j<C.length;j++) {
+        if(j>i && (hard(j) || boundary.test(text[j]) || j-rows.at(-1).e>6 || C[j].a-C[rows.at(-1).e].b>390))break;
+        if(!marks[j])continue;
+        if(marks[j].n!==marks[i].n+rows.length)break;
+        const r=marks[j].rest;
+        let e=j;
+        if(!r || unfinished(r) || /^(?:(?:이\s*)?(?:제품의\s*)?(?:장점|이유|단점|방법|특징|포인트|주제|효과|단계)(?:은|는|이|가|으로)?)[,.: ]*$/.test(r)) {
+          if(!C[j+1]||marks[j+1]||hard(j+1)||boundary.test(text[j+1].replace(/[?？]$/,'')))break;
+          e++;
+        }
+        if(unfinished(text[e])&&e>j)break;
+        rows.push({s:j,e});j=e;
+      }
+      add(rows,'순서');
+    }
+    // 명시적인 소개 문맥과 나열형 표현을 함께 요구한다. 마무리 문장만 따로 뜨지 않게 한다.
+    for(let i=0;i<C.length;i++) {
+      if(used.has(i)||marks[i]||!intro.test(norm(text[i])))continue;
+      const rows=[]; let parallel=0,links=0,closed=false;
+      for(let j=i;j<Math.min(i+9,C.length);j++) {
+        const v=text[j], t=plain(v);
+        if(used.has(j)||marks[j]||(j>i&&hard(j))||boundary.test(v))break;
+        if(closer.test(v))closed=true;
+        if(!t || /^(?:오늘(?:은|의)?|이번\s*(?:시간|영상)(?:에는|은|에)?|.*(?:가지(?:를|는|입니다|인데요)?|장점은|단점은|방법은|주제는|내용은|목차는|소개할\s*내용은))[,.: ]*$/.test(v)) {
+          if(closed && rows.length)break;
+          if(j===i)continue;
+          break;
+        }
+        if(!topic(t))break;
+        rows.push({s:j,e:j,body:t});
+        if(action(t))parallel++;
+        if(connector.test(v)||/[,，·]$/.test(v))links++;
+        if(closed)break;
+      }
+      if((parallel>=2 && (parallel===rows.length||closed||links)) || (closed && (links||rows.length>=3&&rows.every(z=>z.body.length<=12&&!unfinished(z.body)))) || (links>=2&&rows.length>=3))add(rows,'주제');
+    }
+    // GPT는 의미상 병렬인 목록만 보완한다. 이름이 같아도 떨어진 장면은 묶지 않는다.
+    const ordered=hints.filter(x=>x&&Number.isInteger(x.s)&&Number.isInteger(x.e)&&C[x.s]&&C[x.e]&&x.s<=x.e).slice().sort((x,y)=>x.s-y.s);
+    let pending=[], key='';
+    function flush() {
+      if(pending.length>=2 && pending.length<=10 && pending.every(x=>!marks[x.s]) &&
+        pending.every(x=>!['q','a'].includes(x.kind)) && pending.every(x=>x.e-x.s<=2)) add(pending.map(x=>({s:x.s,e:x.e})),'병렬');
+      pending=[];
+    }
+    for(const x of ordered) {
+      const id=typeof x.series==='string'?x.series.trim().slice(0,48):'';
+      if(!id || /^(?:null|none|false|0|-|없음)$/i.test(id) || id!==key || (pending.length && pending.at(-1).e+1!==x.s))flush();
+      if(id&&!/^(?:null|none|false|0|-|없음)$/i.test(id))pending.push(x);
+      key=id;
+    }
+    flush();
+    return result.sort((a,b)=>a[0].s-b[0].s);
+  }
+  function arrange(C, items, hints=[], breaks=[], allowed=()=>true) {
+    const out=items.map(x=>({...x,series:''}));
+    for(const rows of groups(C,hints,breaks)) {
+      const next=rows.map(r=>{
+        const {s,e,series}=r,a=C[s].a,b=C[e].b, exact=hints.find(x=>x.s===s&&x.e===e);
+        const raw=C.slice(s,e+1).map(c=>c.str).join(' ').trim(), phrase=r.body||raw;
+        if(!allowed(a,b,s,e) || /100\s*%|완치|부작용\s*없/.test(raw))return null;
+        const use=exact && (exact.phrase||exact.main) && !r.body && (!marker(raw)||marker(exact.phrase||exact.main)||marker(exact.tag||''));
+        const v=use ? {...exact,phrase:exact.phrase||exact.main} : {phrase,main:phrase,tag:'',kind:'point',design:exact?.design};
+        if(!v.phrase.trim()||v.phrase.length>27)return null;
+        return {...v,s,e,a,b,series};
+      });
+      if(next.some(z=>!z))continue;
+      const clash=x=>next.some(z=>x.s<=z.e && z.s<=x.e);
+      if(out.some(x=>clash(x)&&x.editor))continue;
+      for(let j=out.length-1;j>=0;j--)if(clash(out[j]))out.splice(j,1);
+      out.push(...next);
+    }
+    return out.sort((x,y)=>x.s-y.s);
+  }
+  // 한 기본자막 안에 나열된 경우에만 프로젝트의 실제 단어 시각을 읽는다.
+  // 원본 자막 시간은 유지하고 내부의 효과자막 경계만 만든다. 균등 분할은 하지 않는다.
+  function inline(C,items,words,allowed=()=>true,review=()=>{}) {
+    const out=items.slice();
+    for(const [i,c] of C.entries()) {
+      const v=c.str.trim();
+      if(!allowed(c.a,c.b,i,i)||v.length<8||/100\s*%|완치|부작용\s*없/.test(v))continue;
+      const numbered=!!marker(v);
+      let phrases;
+      if(numbered) {
+        phrases=v.split(/\s+(?=(?:두|둘|세|셋|네|넷|다섯|여섯|[2-9])\s*(?:번\s*)?째|[②-⑩]|[2-9][.)](?!\d))/).map(t=>t.replace(/[,，· ]+$/,''));
+        const marks=phrases.map(marker);
+        if(phrases.length<2 || marks.some((m,j)=>!m?.rest||m.n!==marks[0].n+j))continue;
+      }else{
+        if(!intro.test(norm(v))||!closer.test(v))continue;
+        const core=plain(v);
+        phrases=core.split(/\s*[,，·]\s*|(?<=하기|받기|보기|두기|찾기|먹기|쓰기|기기|걷기|열기|닫기|주기|들기|잡기|씻기|리기|키기)\s+/).map(t=>t.trim()).filter(Boolean);
+        if(phrases.length<3||!phrases.every(topic))continue;
+      }
+      if(phrases.length>8||phrases.some(t=>t.length>27))continue;
+      const overlaps=x=>x.s<=i&&x.e>=i;
+      if(out.some(x=>overlaps(x)&&(x.series||x.editor)))continue;
+      const fail=()=>review(i);
+      let seq;
+      try {seq=words(i)||[];} catch(e){fail();continue;}
+      const starts=new Map();let heard='';
+      for(const z of seq)if(norm(z.w)){starts.set(heard.length,z.a);heard+=norm(z.w);}
+      if(!heard || heard!==norm(v)){fail();continue;}
+      const times=[c.a];let cursor=0;
+      for(const [k,phrase] of phrases.entries()){
+        const at=heard.indexOf(norm(phrase),cursor);
+        if(at<0)break;
+        if(k)times.push(starts.get(at));
+        cursor=at+norm(phrase).length;
+      }
+      times.push(c.b);
+      if(times.length!==phrases.length+1 || times.some((t,j)=>!Number.isFinite(t)||j&&(t-times[j-1]<15||t-times[j-1]>180))){fail();continue;}
+      for(let j=out.length-1;j>=0;j--)if(overlaps(out[j]))out.splice(j,1);
+      phrases.forEach((phrase,k)=>out.push({s:i,e:i,a:times[k],b:times[k+1],inner:true,first:k===0,last:k===phrases.length-1,phrase,main:phrase,series:'발화-'+i,kind:'point',tag:''}));
+    }
+    return out.sort((x,y)=>x.a-y.a);
+  }
+  function role(name) {
+    const t=norm(name);
+    for(const [re,key] of [[/질문|question/,'q'],[/답변|answer/,'a'],[/부정|금지|경고/,'warn'],[/권유|추천/,'advice'],[/고객|환자|인용/,'quote'],
+      [/분노|화남|반전/,'rebut'],[/우울|소심|아쉬움/,'sad'],[/무거운|심각/,'grave'],[/행복|기쁨|희망/,'happy'],[/감성|공감/,'soft'],
+      [/어필|강조|핵심/,'appeal'],[/장난|웃음|재미/,'fun'],[/일반|기본/,'normal'],[/심플|포인트|한줄/,'simple']])if(re.test(t))return key;
+    return 'neutral';
+  }
+  function intent(C,x) {
+    const v = C.slice(x.s,x.e+1).map(z=>z.str).join(' '), t=norm(v), prev=C[x.s-1], before=norm(C.slice(Math.max(0,x.s-3),x.s).map(z=>z.str).join(' '));
+    if(x.series) return /[?？]$/.test(v)?'q':/장점|좋은점|이점|어떤점이좋/.test(before.slice(-42)+t)?'happy':'normal';
+    if(/[?？]$/.test(v)||/(인가요|일까요|할까요|있나요|없나요|맞나요|되나요|어떤가요|뭔가요)$/.test(t))return 'q';
+    if(/[“‘"「].+[”’"」]/.test(v)||/환자분들?이.*(하시|물어|말씀)/.test(t))return 'quote';
+    if(/금지|피하세요|하면안|하지마[세시]|절대로|주의하|주의할|조심하|위험합|하지않는게/.test(t))return 'warn';
+    if(/잘못알|오해|사실과다|정반대|반대로|틀렸|그렇진않|아닙니다$|전혀다른|완전히다른/.test(t)||(/생각|흔히|알고|믿고|대부분/.test(before)&&/아니|다르|그렇지않|오히려/.test(t)))return 'rebut';
+    if(/해보세요|해주세|받으세요|하시길|하시기바|권장합|추천드|하셔야|하세요$/.test(t))return 'advice';
+    if(/웃음|하하|ㅋㅋ|농담|장난|재미있/.test(v))return 'fun';
+    if(/걱정하지|안심|다행|좋아지|좋아졌|장점|도움이(?:많이)?(?:됩|되|돼)|효과(?:가좋|적입|가제대로)|편해|편리|기쁘|반가|회복이빠|줄일수있|해결할수|피할수있/.test(t)&&!/않|없|아니|아닙|안돼/.test(t))return 'happy';
+    if(/위험|심각|악화|응급|치명적|큰일|다칠수|끊어질수|놓칠수|닳을수|꺼질수/.test(t))return 'grave';
+    if(/공감|마음|이해가|힘드셨|걱정되시|고생하|고생이|속상하|부담되시|저도.*헷갈/.test(t))return 'soft';
+    if(/한계|아쉽|부작용|불편|어렵|후회|걱정|힘들|부담|통증이심|약해지|아픈|헷갈리|안좋다|알수가없/.test(t))return 'sad';
+    if(/중요|핵심|포인트|기억|꼭|가장|결론|정리하|반드시/.test(t))return 'appeal';
+    if(prev && !C[x.s].pd && /[?？]$/.test(prev.str) && (prev.pd||x.kind==='a'||/^(네|맞|아니|그렇)/.test(t)))return 'a';
+    if(x.kind==='q' && C[x.s].pd)return 'q';
+    if(['warn','soft'].includes(x.kind)&&x.design)return x.kind;
+    return 'normal';
+  }
+  // 한 묶음에 한 번만 점수를 매긴다. 본편과 예고는 각각 집계한다.
+  function selector(C,ds,count,feedback={},rules={}) {
+    const used=new Map(), locked=new Map(), cap=Math.max(3,Math.ceil(count*.12)), goal=Math.min(count,Math.round(ds.length*.6));
+    let last='',special=0,doubles=0;
+    function choose(x,options=ds) {
+      const id=x.series;
+      if(id && locked.has(id))return locked.get(id);
+      const want=intent(C,x), neutral=['normal','simple','neutral'], suggested=ds.find(d=>d.name===x.design);
+      const pool=options.map(d=>{
+        const k=role(d.name), n=used.get(d.name)||0;
+        const plain=neutral.includes(k), exact=k===want, hint=d.name===x.design;
+        const backup=({grave:['warn','sad'],sad:['grave'],rebut:['warn'],happy:['appeal'],soft:['sad'],warn:['grave']})[want]?.includes(k);
+        const strict=['q','a','advice','quote'].includes(k);
+        if(!plain&&!exact&&!backup&&!(hint&&want==='normal'&&!strict&&!id))return null;
+        let score=exact&&want!=='normal'?10:backup?5:plain?3:1;
+        if(k==='simple' && x.phrase?.length<=11)score+=.65;
+        if(k==='normal' && (x.phrase?.length>11||id))score+=.7;
+        if(hint)score+=3.6;
+        else if(suggested&&role(suggested.name)===k)score+=.7;
+        if(d.silent)score-=5;
+        if(!n && used.size<goal)score+=1.65;
+        if(n>=cap && ds.length>=10)score-=6;
+        if(k==='a'||k==='advice')score-=special>=Math.max(1,Math.floor(count*.15))?9:0;
+        if(d.two)score+=doubles>=Math.floor(count*.25)?-20:1.35;
+        const votes=feedback.designVotes?.get(norm(d.name))||0;
+        score+=Math.tanh(votes/3)+Math.min(.65,(d.weight||1)*.07);
+        if(rules.designs?.[d.name]?.maxMain+2<x.phrase?.length&&!d.two)score-=2;
+        score-=Math.min(n,18)*.51+(last===d.name?30:0);
+        return {d,score};
+      }).filter(Boolean).sort((a,b)=>b.score-a.score);
+      const d=pool[0]?.d||options.find(y=>y.name!==last)||options[0];
+      if(d) {
+        last=d.name; used.set(last,(used.get(last)||0)+1);
+        if(id)locked.set(id,d);
+        if(['a','advice'].includes(role(last)))special++;
+        if(d.two)doubles++;
+      }
+      return d;
+    }
+    return choose;
+  }
+  return {groups,arrange,inline,parts,prompt,selector,role,intent,norm,segs:splitSegs,catalog:analyzeTemplateSeq,hideSmall,spokenWords};
+})();
+/* FX_CONTEXT_END */
 if (typeof window !== 'undefined') window.Engine = Engine;
 
 /* ---------- GPT 기다림 표시 (모든 편집기 공통) ----------
